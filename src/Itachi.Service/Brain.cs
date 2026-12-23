@@ -27,6 +27,7 @@ public interface IMind
 /// <summary>Kills child processes with this one, even if it crashes, so a model never outlives ITACHI.</summary>
 static class Leash
 {
+#if WINDOWS
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern nint CreateJobObjectW(nint a, string? n);
     [DllImport("kernel32.dll")] static extern bool SetInformationJobObject(nint j, int c, ref INFO i, int s);
     [DllImport("kernel32.dll")] static extern bool AssignProcessToJobObject(nint j, nint p);
@@ -34,6 +35,17 @@ static class Leash
     static readonly nint Job = Make();
     static nint Make() { var j = CreateJobObjectW(0, null); var i = new INFO { Flags = 0x2000 }; SetInformationJobObject(j, 9, ref i, Marshal.SizeOf<INFO>()); return j; }
     public static void Hold(Process p) => AssignProcessToJobObject(Job, p.Handle);
+#else
+    static readonly List<WeakReference<Process>> Held = [];
+    static Leash() => AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+    {
+        lock (Held)
+            foreach (var r in Held)
+                if (r.TryGetTarget(out var p))
+                    try { if (!p.HasExited) p.Kill(entireProcessTree: true); } catch (Exception) { }
+    };
+    public static void Hold(Process p) { lock (Held) Held.Add(new(p)); }
+#endif
 }
 
 /// <summary>Gemma on this PC's own GPU, through llama.cpp. Loaded when first needed, unloads its memory when idle, and leaves entirely for games and recordings.</summary>
@@ -42,7 +54,7 @@ public sealed class LocalMind(Settings settings) : IMind, IDisposable
     readonly HttpClient _http = new() { Timeout = TimeSpan.FromMinutes(6) }; readonly SemaphoreSlim _gate = new(1); readonly string _key = Ids.New("k"); Process? _p; int _port; long _used;
     public string Id => "local";
     public bool Private => true;
-    static string Exe => Path.Combine(Paths.Models, "bin", "llama", "llama-server.exe");
+    static string Exe => Path.Combine(Paths.Models, "bin", "llama", OperatingSystem.IsWindows() ? "llama-server.exe" : "llama-server");
     /// <summary>On a hard disk the first load after a restart takes about a minute, so the owner may keep the file on a faster drive.</summary>
     string Model => settings.Get("mind.path") is { Length: > 0 } own && File.Exists(own) ? own : Installed(settings.Get("mind.size")) ?? Path.Combine(Paths.Models, Parts.Large);
     /// <summary>The size the owner chose, or the largest that is here.</summary>

@@ -13,7 +13,7 @@ public static class Program
 {
     public static async Task<int> Main()
     {
-        using var one = new Mutex(true, @"Local\ItachiCore-" + Peer.Name, out var mine); if (!mine) return 0;
+        using var one = new Mutex(true, OperatingSystem.IsWindows() ? @"Local\ItachiCore-" + Peer.Name : "ItachiCore-" + Peer.Name, out var mine); if (!mine) return 0;
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Log.Info("FATAL " + e.ExceptionObject); TaskScheduler.UnobservedTaskException += (_, e) => { Log.Error("background", e.Exception); e.SetObserved(); };
         // Only the owner's own ITACHI may touch the PC's power. A trial copy runs on borrowed data or another pipe.
         Itachi.Hands.HandsService.InputArmed = true; Itachi.Hands.HandsService.PowerArmed = Environment.GetEnvironmentVariable("ITACHI_DATA") == null && Environment.GetEnvironmentVariable("ITACHI_PIPE") == null;
@@ -53,7 +53,7 @@ public sealed class Host : IDisposable
         k.On("memory.correct", a => { var f = k.Db.Query("SELECT entity,key FROM facts WHERE id=$id", new { id = a.Str("id") }, r => (r.Str("entity"), r.Str("key"))).First(); k.Memory.Correct(f.Item1, f.Item2, a.Str("value")!); return Done; });
         k.On("memory.forget", a => { k.Memory.Forget(a.Str("id")!, Origin.Owner); return Done; });
         k.On("secret.set", a => { var n = a.Str("name")!; if (n is not ("gemini" or "ai.openai" or "ai.anthropic" or "ai.openrouter" or "ai.groq" or "ai.custom" or "google.client" or "google.secret" or "github" or "cloud")) throw new ArgumentException("Unknown credential."); if (string.IsNullOrWhiteSpace(a.Str("value"))) k.Secrets.Remove(n); else k.Secrets.Set(n, a.Str("value")!.Trim()); k.Events.Publish("secret.changed", new { name = n }, Origin.Owner, "settings"); return Done; });
-        k.On("secret.import", a => { var v = Environment.GetEnvironmentVariable(a.Str("variable")!, EnvironmentVariableTarget.User) ?? Environment.GetEnvironmentVariable(a.Str("variable")!); if (string.IsNullOrWhiteSpace(v)) throw new ArgumentException("That variable isn't set."); k.Secrets.Set(a.Str("name")!, v.Trim()); k.Events.Publish("secret.changed", new { name = a.Str("name") }, Origin.Owner, "settings"); return Done; });
+        k.On("secret.import", a => { var varName = a.Str("variable")!; var v = OperatingSystem.IsWindows() ? Environment.GetEnvironmentVariable(varName, EnvironmentVariableTarget.User) ?? Environment.GetEnvironmentVariable(varName) : Environment.GetEnvironmentVariable(varName); if (string.IsNullOrWhiteSpace(v)) throw new ArgumentException("That variable isn't set."); k.Secrets.Set(a.Str("name")!, v.Trim()); k.Events.Publish("secret.changed", new { name = a.Str("name") }, Origin.Owner, "settings"); return Done; });
         // Which AI thinks, and the pieces that work without the internet.
         k.On("ai", _ => Task.FromResult<object?>(new { chosen = k.Cloud.Chosen.Id, on = k.Settings.Flag("mind.cloud"), ready = k.Cortex.Available(), local = k.Local.Available, loaded = k.Local.Running, voice = k.Secrets.Has("gemini") ? "gemini" : "local", providers = Provider.All.Select(p => new { p.Id, p.Name, p.KeyPage, p.Cost, key = k.Secrets.Has(p.Secret), model = k.Cloud.Model(p), ready = k.Cloud.Ready(p) }) }));
         k.On("ai.models", async a => await k.Cloud.Models(a.Str("id") ?? "", _stop.Token)); k.On("ai.try", async a => await k.Cloud.Try(a.Str("id") ?? "", _stop.Token));
@@ -84,6 +84,11 @@ public sealed class Host : IDisposable
     public object Status() => new
     {
         started = k.Started, memoryMb = Environment.WorkingSet / 1048576, autonomy = k.Guardian.Mode, halted = k.Guardian.Halted, quiet = k.Attention.Mode(k.Presence).Mode, presence = k.Presence, localModel = new { k.Local.Available, k.Local.Running, k.Local.Suspended, loadMs = k.Local.LoadMs }, voice = k.Voice?.Status(),
+#if WINDOWS
+        platform = new { os = "windows", session = "win32", secretsBackend = k.Secrets.Backend },
+#else
+        platform = new { os = OperatingSystem.IsLinux() ? "linux" : "other", session = PlatformInfo.Session, secretsBackend = k.Secrets.Backend },
+#endif
         connectors = k.Db.Query<object>("SELECT * FROM connectors ORDER BY id", null, r => new { id = r.Str("id"), state = r.Str("state"), detail = r.StrN("detail"), synced = r.TimeN("synced") }), historyIntact = k.Guardian.VerifyLedger() == null, pending = k.Guardian.Pending(), keys = _keys?.Ready,
     };
 

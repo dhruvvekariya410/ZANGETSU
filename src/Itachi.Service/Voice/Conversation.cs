@@ -110,7 +110,7 @@ public sealed class Conversation : IVoice, IDisposable
         {
             if (State == Talk.Speaking) Hush(); else if (State == Talk.Listening && !_wokenNow) { Rest(); return; }
             var woken = _wokenNow; _wokenNow = false; k.Guardian.Evaluate(new("speak", new { }, Origin.Owner, "voice", "listen")); k.Pipe.Broadcast("sound", new { name = woken ? "heard" : "listen" });
-            try { Mic_(true); } catch (Exception e) when (e is InvalidOperationException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException) { k.Show(new("notice", [new Notice(e.Message, "warn")], null, 8)); return; }
+            try { Mic_(true); } catch (Exception e) when (e is InvalidOperationException or UnauthorizedAccessException or FileNotFoundException or System.Runtime.InteropServices.COMException) { k.Show(new("notice", [new Notice(e.Message, "warn")], null, 8)); return; }
             _open = true; Set(Talk.Listening); _until = DateTime.UtcNow.AddSeconds(9); _said = _heard = "";
             _held ??= [];
             if (_live?.Open != true && Cloud && DateTime.UtcNow > _rest) await Live();

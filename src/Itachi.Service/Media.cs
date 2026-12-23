@@ -31,7 +31,10 @@ public static class Media
     static async Task<(int Code, string Err, string Out)> Run(string exe, IEnumerable<string> args, CancellationToken c)
     {
         var i = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true }; foreach (var a in args) i.ArgumentList.Add(a);
-        using var p = Process.Start(i)!; Leash.Hold(p); p.PriorityClass = ProcessPriorityClass.BelowNormal; var e = p.StandardError.ReadToEndAsync(CancellationToken.None); var o = p.StandardOutput.ReadToEndAsync(CancellationToken.None);
+        Process? started;
+        try { started = Process.Start(i); }
+        catch (System.ComponentModel.Win32Exception) { throw new InvalidOperationException($"{exe} isn't installed on this system."); }
+        using var p = started!; Leash.Hold(p); try { p.PriorityClass = ProcessPriorityClass.BelowNormal; } catch (Exception) { } var e = p.StandardError.ReadToEndAsync(CancellationToken.None); var o = p.StandardOutput.ReadToEndAsync(CancellationToken.None);
         try { await p.WaitForExitAsync(c); } catch (OperationCanceledException) { p.Kill(true); throw; }
         return (p.ExitCode, await e, await o);
     }

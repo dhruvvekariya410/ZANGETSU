@@ -3,6 +3,7 @@ using Itachi.Service;
 
 namespace Itachi.Voice;
 
+#if WINDOWS
 /// <summary>Just enough of the Windows audio interfaces to capture and play without another dependency.</summary>
 static class Wasapi
 {
@@ -137,3 +138,121 @@ public sealed class Speaker(Func<string?> device, Func<double> volume) : ISpeake
     }
     public void Dispose() => Cut();
 }
+#else
+/// <summary>Linux / Zorin OS audio device discovery via PipeWire/PulseAudio (pactl).</summary>
+public static class Devices
+{
+    static object[] Parse(string kind)
+    {
+        if (!Itachi.Hands.PlatformInfo.HasTool("pactl")) return [];
+        var (code, text, _) = Itachi.Hands.PlatformInfo.Run("pactl", ["list", kind, "short"], 3000);
+        if (code != 0 || text.Length == 0) return [];
+        return [.. text.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split('\t')).Where(p => p.Length >= 2).Select(p => (object)new { id = p[1], name = p[1] })];
+    }
+    public static Task<object> List() => Task.FromResult<object>(new { microphones = Parse("sources"), speakers = Parse("sinks") });
+}
+
+public interface IMic : IDisposable { event Action<float[]>? Heard; void Start(); void Stop(); bool Running { get; } bool Echo { get; } string Name { get; } }
+
+/// <summary>Linux microphone capture at 16 kHz mono s16le using pw-cat (PipeWire) or parec (PulseAudio).</summary>
+public sealed class Mic(Func<string?> device) : IMic
+{
+    public const int Rate = 16000, Frame = 512;
+    Thread? _t; System.Diagnostics.Process? _p; volatile bool _run;
+    public event Action<float[]>? Heard; public bool Running => _run; public bool Echo => false; public string Name { get; private set; } = "";
+
+    public void Start()
+    {
+        if (_run) return;
+        var pw = Itachi.Hands.PlatformInfo.FindTool("pw-cat");
+        var pa = Itachi.Hands.PlatformInfo.FindTool("parec");
+        if (pw == null && pa == null) throw new InvalidOperationException("No PipeWire (pw-cat) or PulseAudio (parec) recorder is installed.");
+        var psi = pw != null ? new System.Diagnostics.ProcessStartInfo(pw) { UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true } : new System.Diagnostics.ProcessStartInfo(pa!) { UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true };
+        var target = device();
+        if (pw != null)
+        {
+            foreach (var a in new[] { "--record", "--rate", Rate.ToString(), "--channels", "1", "--format", "s16", "-" }) psi.ArgumentList.Add(a);
+            if (!string.IsNullOrEmpty(target)) { psi.ArgumentList.Add("--target"); psi.ArgumentList.Add(target); }
+            Name = target ?? "PipeWire default";
+        }
+        else
+        {
+            foreach (var a in new[] { "--raw", $"--rate={Rate}", "--channels=1", "--format=s16le" }) psi.ArgumentList.Add(a);
+            if (!string.IsNullOrEmpty(target)) psi.ArgumentList.Add($"--device={target}");
+            Name = target ?? "PulseAudio default";
+        }
+        _p = System.Diagnostics.Process.Start(psi) ?? throw new InvalidOperationException("Could not open the microphone stream.");
+        _run = true;
+        _t = new Thread(() =>
+        {
+            try
+            {
+                var s = _p.StandardOutput.BaseStream; var bytes = new byte[Frame * 2]; var f = new float[Frame];
+                while (_run)
+                {
+                    int got = 0; while (got < bytes.Length && _run) { var n = s.Read(bytes, got, bytes.Length - got); if (n <= 0) return; got += n; }
+                    if (!_run) return;
+                    for (int i = 0; i < Frame; i++) f[i] = BitConverter.ToInt16(bytes, i * 2) / 32768f;
+                    Heard?.Invoke((float[])f.Clone());
+                }
+            }
+            catch (Exception e) { if (_run) Log.Error("microphone", e); }
+            finally { _run = false; }
+        }) { IsBackground = true, Name = "microphone" };
+        _t.Start();
+    }
+
+    public void Stop() { _run = false; try { if (_p is { HasExited: false }) _p.Kill(true); } catch (Exception) { } _p?.Dispose(); _p = null; _t?.Join(500); }
+    public void Dispose() => Stop();
+}
+
+public interface ISpeaker : IDisposable { void Play(float[] samples); void Cut(); Task Drained(); bool Playing { get; } float Level { get; } double Queued => 0; }
+
+/// <summary>Linux speaker output at 24 kHz mono s16le using pw-cat (PipeWire) or paplay (PulseAudio).</summary>
+public sealed class Speaker(Func<string?> device, Func<double> volume) : ISpeaker
+{
+    public const int Rate = 24000;
+    readonly Queue<float> _q = new(); readonly object _gate = new(); Thread? _t; volatile bool _run; TaskCompletionSource _drained = Done();
+    static TaskCompletionSource Done() { var t = new TaskCompletionSource(); t.SetResult(); return t; }
+    public bool Playing { get { lock (_gate) return _q.Count > 0 || !_drained.Task.IsCompleted; } }
+    public float Level { get; private set; } public event Action<float>? Levelled; public bool Duck { get; set; }
+    public Task Drained() { lock (_gate) return _drained.Task; }
+    public double Queued { get { lock (_gate) return _q.Count / (double)Rate; } }
+
+    public void Play(float[] s)
+    {
+        lock (_gate) { if (_drained.Task.IsCompleted) _drained = new(TaskCreationOptions.RunContinuationsAsynchronously); foreach (var x in s) _q.Enqueue(x); if (_run) return; _run = true; }
+        _t = new Thread(Loop) { IsBackground = true, Name = "speaker" }; _t.Start();
+    }
+
+    public void Cut() { lock (_gate) _q.Clear(); }
+
+    void Loop()
+    {
+        System.Diagnostics.Process? p = null;
+        try
+        {
+            var pw = Itachi.Hands.PlatformInfo.FindTool("pw-cat");
+            var pa = Itachi.Hands.PlatformInfo.FindTool("paplay");
+            if (pw == null && pa == null) throw new InvalidOperationException("No PipeWire (pw-cat) or PulseAudio (paplay) player is installed.");
+            var psi = new System.Diagnostics.ProcessStartInfo(pw ?? pa!) { UseShellExecute = false, RedirectStandardInput = true, CreateNoWindow = true };
+            var target = device();
+            if (pw != null) { foreach (var a in new[] { "--playback", "--rate", Rate.ToString(), "--channels", "1", "--format", "s16", "-" }) psi.ArgumentList.Add(a); if (!string.IsNullOrEmpty(target)) { psi.ArgumentList.Add("--target"); psi.ArgumentList.Add(target); } }
+            else { foreach (var a in new[] { "--raw", $"--rate={Rate}", "--channels=1", "--format=s16le" }) psi.ArgumentList.Add(a); if (!string.IsNullOrEmpty(target)) psi.ArgumentList.Add($"--device={target}"); }
+            p = System.Diagnostics.Process.Start(psi); if (p == null) return;
+            var buf = new byte[1200]; var quiet = 0;
+            while (true)
+            {
+                int n = 0; double e = 0; var v = (float)Math.Clamp(volume(), 0, 1);
+                lock (_gate) { for (; n < buf.Length / 2 && _q.Count > 0; n++) { var x = _q.Dequeue() * v * (Duck ? .25f : 1f); e += x * x; BitConverter.TryWriteBytes(buf.AsSpan(n * 2), (short)(Math.Clamp(x, -1, 1) * 32767)); } if (n == 0 && quiet > 20 && !_drained.Task.IsCompleted) _drained.TrySetResult(); }
+                if (n > 0) { p.StandardInput.BaseStream.Write(buf, 0, n * 2); p.StandardInput.BaseStream.Flush(); Level = (float)Math.Sqrt(e / n); Levelled?.Invoke(Level); quiet = 0; }
+                else { quiet++; Level = 0; Thread.Sleep(20); if (quiet > 200) { lock (_gate) if (_q.Count == 0) { _run = false; break; } } }
+            }
+        }
+        catch (Exception e) { Log.Error("speaker", e); lock (_gate) { _run = false; _q.Clear(); _drained.TrySetResult(); } Level = 0; }
+        finally { try { p?.StandardInput.Close(); p?.Dispose(); } catch (Exception) { } }
+    }
+
+    public void Dispose() => Cut();
+}
+#endif

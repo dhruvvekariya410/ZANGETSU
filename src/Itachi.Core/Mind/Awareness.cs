@@ -15,27 +15,28 @@ public sealed record Activity(Doing Kind, double Confidence, string Why, Window 
 public static partial class ActivityReader
 {
     static readonly HashSet<string> Browsers = ["chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "zen"];
-    static readonly HashSet<string> WorkApps = ["code", "devenv", "cursor", "windsurf", "rider64", "pycharm64", "blender", "afterfx", "adobe premiere pro", "premiere", "resolve", "photoshop", "illustrator", "figma", "filmora", "wondershare filmora", "capcut", "audacity", "notepad", "notepad++", "winword", "excel", "powerpnt", "windowsterminal", "pwsh", "obsidian", "notion", "claude", "codex", "antigravity"];
-    static readonly HashSet<string> Recorders = ["obs64", "obs32", "recordly", "camtasia", "camrecorder", "bandicam", "sharex", "screenrec", "loom"];
-    static readonly HashSet<string> Renderers = ["ffmpeg", "aerender", "adobe media encoder", "handbrakecli", "handbrake"];
-    static readonly HashSet<string> Talk = ["discord", "slack", "teams", "ms-teams", "zoom", "whatsapp", "whatsapp.root", "telegram", "skype", "webex"];
-    static readonly HashSet<string> Players = ["vlc", "mpc-hc64", "mpc-be64", "potplayermini64", "netflix", "spotify", "primevideo", "crunchyroll"];
+    static readonly HashSet<string> WorkApps = ["code", "devenv", "cursor", "windsurf", "rider64", "pycharm64", "blender", "afterfx", "adobe premiere pro", "premiere", "resolve", "photoshop", "illustrator", "figma", "filmora", "wondershare filmora", "capcut", "audacity", "notepad", "notepad++", "winword", "excel", "powerpnt", "windowsterminal", "pwsh", "gnome-terminal", "gnome-terminal-server", "kgx", "konsole", "kitty", "alacritty", "wezterm", "gedit", "gnome-text-editor", "libreoffice", "soffice", "zed", "obsidian", "notion", "claude", "codex", "antigravity"];
+    static readonly HashSet<string> Recorders = ["obs64", "obs32", "obs", "recordly", "camtasia", "camrecorder", "bandicam", "sharex", "screenrec", "loom", "kooha", "simplescreenrecorder", "kazam"];
+    static readonly HashSet<string> Renderers = ["ffmpeg", "aerender", "adobe media encoder", "handbrakecli", "handbrake", "ghb"];
+    static readonly HashSet<string> Talk = ["discord", "slack", "teams", "ms-teams", "zoom", "whatsapp", "whatsapp.root", "telegram", "telegram-desktop", "skype", "webex"];
+    static readonly HashSet<string> Players = ["vlc", "mpc-hc64", "mpc-be64", "potplayermini64", "mpv", "totem", "celluloid", "netflix", "spotify", "primevideo", "crunchyroll"];
     static readonly string[] FunHosts = ["netflix.com", "crunchyroll.com", "primevideo.com", "hotstar.com", "jiocinema.com", "twitch.tv", "hianime", "aniwatch", "9anime", "gogoanime", "instagram.com", "tiktok.com", "facebook.com", "9gag.com", "zee5.com", "sonyliv.com"];
     static readonly string[] WorkHosts = ["studio.youtube.com", "github.com", "docs.google.com", "drive.google.com", "mail.google.com", "calendar.google.com", "claude.ai", "chatgpt.com", "aistudio.google.com", "gemini.google.com", "vidiq.com", "huggingface.co", "stackoverflow.com", "arxiv.org", "localhost", "canva.com", "figma.com", "learn.microsoft.com"];
 
     [GeneratedRegex(@"\b(anime|episode|ep\.? ?\d+|amv|season \d|full movie|movie clip|trailer|official (music )?video|lyrics?|song|songs|lofi|funny|comedy|stand ?up|vlog|prank|memes?|highlights|reaction|reacts|gameplay|let'?s play|walkthrough|playthrough|roast|web series|drama|cricket|ipl|wwe|shorts|one piece|naruto|jujutsu|demon slayer|attack on titan|dragon ball|bleach|solo leveling)\b", RegexOptions.IgnoreCase)]
     private static partial Regex Fun();
-    [GeneratedRegex(@"\b(tutorials?|how to|guide|course|lecture|explained|documentation|docs|api|review|benchmark|comparison|vs\.?|ai|llms?|gpt|claude|gemini|openai|anthropic|agents?|python|javascript|typescript|rust|c\+\+|c#|code|coding|programming|developer|github|build|building|built|setup|install|workflow|automation|gpu|rtx|nvidia|cpu|pc build|editing|premiere|after effects|davinci|blender|thumbnail|seo|youtube (growth|algorithm|studio)|monetization|sponsorship|tech|technology|robot|robotics|raspberry|arduino|linux|windows 11|software|app|startup|research|science|physics|math|class \d+|cbse|jee|ncert|maths?|chemistry|biology)\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\b(tutorials?|how to|guide|course|lecture|explained|documentation|docs|api|review|benchmark|comparison|vs\.?|ai|llms?|gpt|claude|gemini|openai|anthropic|agents?|python|javascript|typescript|rust|c\+\+|c#|code|coding|programming|developer|github|build|building|built|setup|install|workflow|automation|gpu|rtx|nvidia|cpu|pc build|editing|premiere|after effects|davinci|blender|thumbnail|seo|youtube (growth|algorithm|studio)|monetization|sponsorship|tech|technology|robot|robotics|raspberry|arduino|linux|zorin|windows 11|software|app|startup|research|science|physics|math|class \d+|cbse|jee|ncert|maths?|chemistry|biology)\b", RegexOptions.IgnoreCase)]
     private static partial Regex Learn();
 
     public static Activity Read(Window w, IReadOnlyCollection<string> projectWords, double idleSeconds = 0)
     {
         var app = w.App.ToLowerInvariant().Replace(".exe", ""); var title = w.Title; var host = w.Host?.ToLowerInvariant() ?? "";
+        var pathNorm = w.Path?.Replace('/', '\\');
         Activity A(Doing d, double c, string why) => new(d, c, why, w);
         if (Recorders.Contains(app)) return A(Doing.Recording, .9, "a recorder is in front");
         if (Renderers.Contains(app)) return A(Doing.Rendering, .9, "a render is running");
         if (idleSeconds > 300 && !w.Fullscreen && !Players.Contains(app) && !title.Contains("YouTube")) return A(Doing.Away, .8, "no input for a while");
-        if (w.Path?.Contains(@"\steamapps\common\", StringComparison.OrdinalIgnoreCase) == true || w.Path?.Contains(@"\Epic Games\", StringComparison.OrdinalIgnoreCase) == true || w.Path?.Contains(@"\Riot Games\", StringComparison.OrdinalIgnoreCase) == true) return A(Doing.Game, .95, "a game is in front");
+        if (pathNorm?.Contains(@"\steamapps\common\", StringComparison.OrdinalIgnoreCase) == true || pathNorm?.Contains(@"\Epic Games\", StringComparison.OrdinalIgnoreCase) == true || pathNorm?.Contains(@"\Riot Games\", StringComparison.OrdinalIgnoreCase) == true) return A(Doing.Game, .95, "a game is in front");
         if (Talk.Contains(app)) return A(Doing.Communication, .9, "a conversation app");
         if (WorkApps.Any(a => app == a || app.StartsWith(a + " "))) return A(Doing.Work, .85, "a work app");
         if (Players.Contains(app)) return Judge(w, projectWords, .7, "a media player");

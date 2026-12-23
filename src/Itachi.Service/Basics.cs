@@ -7,15 +7,114 @@ using Itachi.Core.Store;
 
 namespace Itachi.Service;
 
-/// <summary>Credentials, encrypted by Windows for this user account only. Values never reach the log, the pipe or a model.</summary>
+/// <summary>Credentials protected for this OS account only. Windows uses DPAPI; Linux uses GNOME Keyring (secret-tool) or an owner-only (0600) AES-256-GCM store. Values never reach the log, the pipe or a model.</summary>
 public sealed class Secrets(string folder)
 {
+#if WINDOWS
     static readonly byte[] Salt = "itachi.v1"u8.ToArray();
+    public string Backend => "windows-dpapi";
     string File_(string name) => Path.Combine(folder, string.Concat(name.Where(c => char.IsLetterOrDigit(c) || c is '.' or '-')) + ".bin");
     public void Set(string name, string value) { Directory.CreateDirectory(folder); File.WriteAllBytes(File_(name), ProtectedData.Protect(Encoding.UTF8.GetBytes(value), Salt, DataProtectionScope.CurrentUser)); }
     public string? Get(string name) { try { return File.Exists(File_(name)) ? Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(File_(name)), Salt, DataProtectionScope.CurrentUser)) : null; } catch (CryptographicException) { return null; } }
     public bool Has(string name) => File.Exists(File_(name));
     public void Remove(string name) { if (Has(name)) File.Delete(File_(name)); }
+#else
+    static readonly byte[] Aad = "itachi.v1"u8.ToArray();
+    static string Clean(string name) => string.Concat(name.Where(c => char.IsLetterOrDigit(c) || c is '.' or '-'));
+    string File_(string name) => Path.Combine(folder, Clean(name) + ".gcm");
+    string KeyFile => Path.Combine(folder, ".master.key");
+    static bool UseKeyring => !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DBUS_SESSION_BUS_ADDRESS")) && Itachi.Hands.PlatformInfo.HasTool("secret-tool");
+    public string Backend => UseKeyring ? "gnome-keyring" : "local-aes-gcm-file";
+
+    void EnsureDir()
+    {
+        Directory.CreateDirectory(folder);
+        if (!OperatingSystem.IsWindows())
+            try { File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); } catch (Exception) { }
+    }
+
+    byte[] MasterKey()
+    {
+        EnsureDir();
+        if (File.Exists(KeyFile)) return File.ReadAllBytes(KeyFile);
+        var key = RandomNumberGenerator.GetBytes(32);
+        File.WriteAllBytes(KeyFile, key);
+        if (!OperatingSystem.IsWindows())
+            try { File.SetUnixFileMode(KeyFile, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch (Exception) { }
+        return key;
+    }
+
+    static bool KeyringStore(string name, string value)
+    {
+        var bin = Itachi.Hands.PlatformInfo.FindTool("secret-tool");
+        if (bin == null) return false;
+        var psi = new System.Diagnostics.ProcessStartInfo(bin) { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardError = true, CreateNoWindow = true };
+        foreach (var a in new[] { "store", $"--label=ITACHI {name}", "service", "itachi", "name", Clean(name) }) psi.ArgumentList.Add(a);
+        try
+        {
+            using var p = System.Diagnostics.Process.Start(psi); if (p == null) return false;
+            p.StandardInput.Write(value); p.StandardInput.Close();
+            return p.WaitForExit(3000) && p.ExitCode == 0;
+        }
+        catch (Exception) { return false; }
+    }
+
+    static string? KeyringLookup(string name)
+    {
+        var (code, output, _) = Itachi.Hands.PlatformInfo.Run("secret-tool", ["lookup", "service", "itachi", "name", Clean(name)], 3000);
+        return code == 0 && output.Length > 0 ? output : null;
+    }
+
+    public void Set(string name, string value)
+    {
+        if (UseKeyring && KeyringStore(name, value)) return;
+        EnsureDir();
+        var key = MasterKey();
+        var plain = Encoding.UTF8.GetBytes(value);
+        var nonce = RandomNumberGenerator.GetBytes(12);
+        var tag = new byte[16];
+        var cipher = new byte[plain.Length];
+        using (var aes = new AesGcm(key, 16)) aes.Encrypt(nonce, plain, cipher, tag, Aad);
+        var blob = new byte[12 + 16 + cipher.Length];
+        Buffer.BlockCopy(nonce, 0, blob, 0, 12);
+        Buffer.BlockCopy(tag, 0, blob, 12, 16);
+        Buffer.BlockCopy(cipher, 0, blob, 28, cipher.Length);
+        var path = File_(name);
+        File.WriteAllBytes(path, blob);
+        if (!OperatingSystem.IsWindows())
+            try { File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch (Exception) { }
+    }
+
+    public string? Get(string name)
+    {
+        if (UseKeyring && KeyringLookup(name) is { } k) return k;
+        var path = File_(name);
+        if (!File.Exists(path) || !File.Exists(KeyFile)) return null;
+        try
+        {
+            var blob = File.ReadAllBytes(path);
+            if (blob.Length < 28) return null;
+            var key = File.ReadAllBytes(KeyFile);
+            var nonce = blob.AsSpan(0, 12);
+            var tag = blob.AsSpan(12, 16);
+            var cipher = blob.AsSpan(28);
+            var plain = new byte[cipher.Length];
+            using var aes = new AesGcm(key, 16);
+            aes.Decrypt(nonce, cipher, tag, plain, Aad);
+            return Encoding.UTF8.GetString(plain);
+        }
+        catch (CryptographicException) { return null; }
+    }
+
+    public bool Has(string name) => File.Exists(File_(name)) || (UseKeyring && KeyringLookup(name) != null);
+
+    public void Remove(string name)
+    {
+        if (UseKeyring) Itachi.Hands.PlatformInfo.Run("secret-tool", ["clear", "service", "itachi", "name", Clean(name)], 3000);
+        var path = File_(name);
+        if (File.Exists(path)) File.Delete(path);
+    }
+#endif
 }
 
 /// <summary>

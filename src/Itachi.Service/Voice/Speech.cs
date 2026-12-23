@@ -30,8 +30,11 @@ public sealed class Ears : IDisposable
     /// <param name="pause">Silence that ends a turn. Shorter feels quicker but cuts people off.</param>
     public Ears(bool denoise, float pause = .55f)
     {
-        var v = new VadModelConfig { SampleRate = Mic.Rate, NumThreads = 1 }; v.SileroVad.Model = Where.Audio("silero_vad.onnx"); v.SileroVad.Threshold = .5f; v.SileroVad.MinSilenceDuration = .22f; _pause = pause; v.SileroVad.MinSpeechDuration = .1f; v.SileroVad.MaxSpeechDuration = 25; v.SileroVad.WindowSize = Mic.Frame; _vad = new(v, 40);
-        if (denoise) { var d = new OnlineSpeechDenoiserConfig(); d.Model.Gtcrn.Model = Where.Audio("gtcrn_simple.onnx"); d.Model.NumThreads = 1; _clean = new(d); }
+        var vadModel = Where.Audio("silero_vad.onnx");
+        if (!File.Exists(vadModel)) throw new FileNotFoundException($"Voice activity model not found: {vadModel}. Run scripts/get-models.sh small.", vadModel);
+        var v = new VadModelConfig { SampleRate = Mic.Rate, NumThreads = 1 }; v.SileroVad.Model = vadModel; v.SileroVad.Threshold = .5f; v.SileroVad.MinSilenceDuration = .22f; _pause = pause; v.SileroVad.MinSpeechDuration = .1f; v.SileroVad.MaxSpeechDuration = 25; v.SileroVad.WindowSize = Mic.Frame; _vad = new(v, 40);
+        var denoiseModel = Where.Audio("gtcrn_simple.onnx");
+        if (denoise && File.Exists(denoiseModel)) { var d = new OnlineSpeechDenoiserConfig(); d.Model.Gtcrn.Model = denoiseModel; d.Model.NumThreads = 1; _clean = new(d); }
     }
 
     /// <summary>How readily the name is heard: more boost or a lower threshold wakes more easily, and more often by mistake. Set from the bench in tests/Itachi.VoiceLab.</summary>
@@ -40,7 +43,13 @@ public sealed class Ears : IDisposable
     public void EnableWake(bool on)
     {
         Wake = on; if (!on || _spot != null) return;
-        var c = new KeywordSpotterConfig { MaxActivePaths = 4, KeywordsScore = Boost, KeywordsThreshold = Sure }; c.FeatConfig.SampleRate = Mic.Rate; c.FeatConfig.FeatureDim = 80; c.ModelConfig.Transducer.Encoder = Where.Kws("encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx"); c.ModelConfig.Transducer.Decoder = Where.Kws("decoder-epoch-12-avg-2-chunk-16-left-64.onnx"); c.ModelConfig.Transducer.Joiner = Where.Kws("joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx"); c.ModelConfig.Tokens = Where.Kws("tokens.txt"); c.ModelConfig.NumThreads = 1;
+        var tokens = Where.Kws("tokens.txt");
+        var enc = Where.Kws("encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx");
+        var dec = Where.Kws("decoder-epoch-12-avg-2-chunk-16-left-64.onnx");
+        var join = Where.Kws("joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx");
+        if (!File.Exists(tokens) || !File.Exists(enc) || !File.Exists(dec) || !File.Exists(join))
+            throw new FileNotFoundException($"Wake-word models not found in {Path.GetDirectoryName(tokens)}. Run scripts/get-models.sh small.");
+        var c = new KeywordSpotterConfig { MaxActivePaths = 4, KeywordsScore = Boost, KeywordsThreshold = Sure }; c.FeatConfig.SampleRate = Mic.Rate; c.FeatConfig.FeatureDim = 80; c.ModelConfig.Transducer.Encoder = enc; c.ModelConfig.Transducer.Decoder = dec; c.ModelConfig.Transducer.Joiner = join; c.ModelConfig.Tokens = tokens; c.ModelConfig.NumThreads = 1;
         // The library reads the names once, from a file (handed over in memory they lose their accents), so the file is this moment's own.
         var file = Path.Combine(Path.GetTempPath(), $"itachi-names-{Guid.NewGuid():n}.txt"); File.WriteAllText(file, Names(), new UTF8Encoding(false)); c.KeywordsFile = file;
         try { _spot = new(c); _wake = _spot.CreateStream(); } finally { try { File.Delete(file); } catch (IOException) { } }
@@ -189,13 +198,35 @@ public sealed class LocalVoice(Settings settings) : ITalk, IDisposable
     public void Dispose() => _t?.Dispose();
 }
 
-/// <summary>Windows' built-in speech. Only for emergencies, and always announced as a fallback.</summary>
+/// <summary>Built-in OS speech (Windows SpeechSynthesizer or Linux espeak-ng). Only for emergencies, and always announced as a fallback.</summary>
 public sealed class WindowsVoice : ITalk
 {
+#if WINDOWS
     public string Id => "windows"; public bool Available => true;
     public async IAsyncEnumerable<float[]> Speak(string text, string lang, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken c)
     {
         using var s = new Windows.Media.SpeechSynthesis.SpeechSynthesizer(); var v = Windows.Media.SpeechSynthesis.SpeechSynthesizer.AllVoices.FirstOrDefault(x => x.Language.StartsWith(lang == "hi" ? "hi" : "en", StringComparison.OrdinalIgnoreCase)); if (v != null) s.Voice = v;
         using var o = await s.SynthesizeTextToStreamAsync(text); using var m = new MemoryStream(); await o.AsStreamForRead().CopyToAsync(m, c); var f = Path.GetTempFileName(); try { await File.WriteAllBytesAsync(f, m.ToArray(), c); var (a, r) = Wav.Read(f); yield return Wav.Resample(a, r, Speaker.Rate); } finally { File.Delete(f); }
     }
+#else
+    public string Id => "espeak-ng";
+    public bool Available => Itachi.Hands.PlatformInfo.HasTool("espeak-ng");
+    public async IAsyncEnumerable<float[]> Speak(string text, string lang, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken c)
+    {
+        var bin = Itachi.Hands.PlatformInfo.FindTool("espeak-ng");
+        if (bin == null) yield break;
+        var f = Path.GetTempFileName() + ".wav";
+        try
+        {
+            var psi = new ProcessStartInfo(bin) { UseShellExecute = false, RedirectStandardError = true, CreateNoWindow = true };
+            psi.ArgumentList.Add("-v"); psi.ArgumentList.Add(lang == "hi" ? "hi" : "en");
+            psi.ArgumentList.Add("-w"); psi.ArgumentList.Add(f);
+            psi.ArgumentList.Add(text);
+            using var p = Process.Start(psi); if (p == null) yield break;
+            await p.WaitForExitAsync(c);
+            if (p.ExitCode == 0 && File.Exists(f)) { var (a, r) = Wav.Read(f); yield return Wav.Resample(a, r, Speaker.Rate); }
+        }
+        finally { if (File.Exists(f)) File.Delete(f); }
+    }
+#endif
 }
