@@ -1,0 +1,922 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ITACHI Cockpit</title>
+  <style>
+    :root {
+      --ground: #0d0f11;
+      --surface: #14181d;
+      --surface-2: #1a2027;
+      --border: rgba(241, 246, 249, 0.11);
+      --border-strong: rgba(128, 219, 237, 0.42);
+      --ice: #f1f6f9;
+      --mist: #9aa7b2;
+      --signal: #80dbed;
+      --amber: #f5b85c;
+      --green: #6ee7b7;
+      --red: #f87171;
+      --radius: 10px;
+      --font: "Anek", "Noto Sans Devanagari", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      --mono: ui-monospace, "Cascadia Code", "JetBrains Mono", Menlo, monospace;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; min-height: 100%;
+      background:
+        radial-gradient(circle at 18% 8%, rgba(128, 219, 237, 0.06), transparent 42%),
+        radial-gradient(circle at 82% 85%, rgba(245, 184, 92, 0.04), transparent 38%),
+        var(--ground);
+      color: var(--ice);
+      font-family: var(--font);
+      font-size: 14px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+    .tabular { font-variant-numeric: tabular-nums; }
+    .mono { font-family: var(--mono); }
+    .muted { color: var(--mist); }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 14px 18px 36px; display: flex; flex-direction: column; gap: 14px; }
+
+    /* Top Thin Rail */
+    .rail-bar { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+    .rail-line {
+      height: 2px; width: min(460px, 90%);
+      background: linear-gradient(90deg, transparent, rgba(128,219,237,.85) 35%, rgba(241,246,249,.95) 50%, rgba(128,219,237,.85) 65%, transparent);
+      box-shadow: 0 0 12px rgba(128,219,237,.45);
+      transition: all .3s ease;
+    }
+    .rail-line.deep {
+      background: linear-gradient(90deg, transparent, rgba(245,184,92,.9) 35%, rgba(255,236,198,.95) 50%, rgba(245,184,92,.9) 65%, transparent);
+      box-shadow: 0 0 14px rgba(245,184,92,.5);
+    }
+    .rail-line.halted {
+      background: linear-gradient(90deg, transparent, rgba(248,113,113,.9) 35%, rgba(255,220,220,.95) 50%, rgba(248,113,113,.9) 65%, transparent);
+      box-shadow: 0 0 14px rgba(248,113,113,.5);
+    }
+    .topbar {
+      width: 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 8px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--mist); flex-shrink: 0; }
+    .dot.ok { background: var(--green); box-shadow: 0 0 8px rgba(110,231,183,.55); }
+    .dot.warn { background: var(--amber); }
+    .dot.err { background: var(--red); }
+    .brand strong { letter-spacing: .12em; font-weight: 600; font-size: 13px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+    button, input, select, textarea { font: inherit; color: var(--ice); }
+    button {
+      background: var(--surface-2); border: 1px solid var(--border); border-radius: 7px;
+      padding: 6px 11px; font-size: 12px; cursor: pointer; transition: border-color .15s, background .15s;
+    }
+    button:hover { border-color: var(--border-strong); }
+    button:disabled { opacity: .45; cursor: not-allowed; }
+    button.primary { background: rgba(128,219,237,.16); border-color: rgba(128,219,237,.5); color: var(--ice); font-weight: 500; }
+    button.primary:hover { background: rgba(128,219,237,.24); }
+    button.danger { border-color: rgba(248,113,113,.5); color: var(--red); }
+    button.danger:hover { background: rgba(248,113,113,.12); }
+    button.amber { border-color: rgba(245,184,92,.5); color: var(--amber); }
+    input[type=text], input[type=password], input[type=url], input[type=number], select {
+      background: #0b0d10; border: 1px solid var(--border); border-radius: 7px; padding: 7px 10px; font-size: 13px; outline: none;
+    }
+    input:focus, select:focus { border-color: var(--signal); }
+
+    /* Hero: Core + Command Bar */
+    .hero {
+      display: grid; grid-template-columns: 280px 1fr; gap: 16px; align-items: center;
+      padding: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    }
+    @media (max-width: 780px) { .hero { grid-template-columns: 1fr; justify-items: center; } }
+    .core-box { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+    canvas#core { width: 220px; height: 220px; display: block; }
+    .core-meta { font-size: 12px; color: var(--mist); text-align: center; }
+    .core-meta span { color: var(--signal); }
+
+    .chat-box { width: 100%; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+    .reply-area {
+      min-height: 112px; max-height: 220px; overflow-y: auto; padding: 12px 14px;
+      background: #0b0d10; border: 1px solid var(--border); border-radius: 8px;
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .msg { font-size: 13px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+    .msg.owner { color: var(--mist); }
+    .msg.owner::before { content: "You · "; color: var(--signal); font-weight: 500; }
+    .msg.itachi { color: var(--ice); }
+    .msg.err { color: var(--red); }
+    .msg-meta { font-size: 11px; color: var(--mist); font-family: var(--mono); margin-top: 2px; }
+    .ask-row { display: flex; gap: 8px; }
+    .ask-row input { flex: 1; min-width: 0; padding: 9px 12px; }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .chip { font-size: 11px; padding: 4px 8px; color: var(--mist); background: transparent; }
+
+    /* Tabs */
+    .tabs { display: flex; gap: 6px; overflow-x: auto; white-space: nowrap; padding-bottom: 2px; }
+    .tab { padding: 7px 13px; font-size: 12px; background: var(--surface); }
+    .tab.active { border-color: var(--signal); color: var(--signal); background: rgba(128,219,237,.08); font-weight: 500; }
+    .panel {
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 16px; display: none; flex-direction: column; gap: 14px;
+    }
+    .panel.active { display: flex; }
+    .panel h2 { margin: 0; font-size: 14px; font-weight: 600; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .between { justify-content: space-between; }
+
+    /* Cards & Tables */
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    @media (max-width: 780px) { .grid-2, .grid-3 { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px;
+      padding: 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0;
+    }
+    .badge {
+      display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-family: var(--mono);
+      padding: 2px 7px; border-radius: 99px; border: 1px solid var(--border); color: var(--mist);
+    }
+    .badge.ok { color: var(--green); border-color: rgba(110,231,183,.35); }
+    .badge.warn { color: var(--amber); border-color: rgba(245,184,92,.35); }
+    .badge.err { color: var(--red); border-color: rgba(248,113,113,.35); }
+    .badge.sig { color: var(--signal); border-color: rgba(128,219,237,.35); }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: var(--mist); font-weight: 500; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
+    .toast {
+      position: fixed; bottom: 16px; right: 16px; max-width: 360px; z-index: 50;
+      padding: 10px 14px; border-radius: 8px; background: #10151b; border: 1px solid var(--border-strong);
+      font-size: 12px; display: none; box-shadow: 0 12px 32px rgba(0,0,0,.45);
+    }
+    .toast.show { display: block; }
+    .toast.err { border-color: rgba(248,113,113,.6); color: var(--red); }
+    .note-box {
+      padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(245,184,92,.35);
+      background: rgba(245,184,92,.06); font-size: 12px; color: #f6d59a;
+    }
+    .empty { font-size: 12px; color: var(--mist); padding: 12px 0; }
+    label.sw { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; color: var(--ice); }
+    label.sw input { accent-color: var(--signal); }
+    .no-motion * { transition-duration: 0.01ms !important; }
+  </style>
+</head>
+<body>
+  <div class="wrap" id="app">
+    <div class="rail-bar">
+      <div class="rail-line" id="rail-line"></div>
+      <div class="topbar">
+        <div class="brand">
+          <span class="dot" id="core-dot"></span>
+          <strong>ITACHI</strong>
+          <span class="muted tabular" id="status-line">Connecting to core…</span>
+          <span class="badge" id="plat-badge">linux</span>
+        </div>
+        <div class="actions">
+          <span class="muted mono tabular" id="clock" style="font-size:12px;margin-right:4px;">--:--</span>
+          <button id="btn-brief">Briefing</button>
+          <button id="btn-listen">Listen</button>
+          <button id="btn-mute">Mute</button>
+          <button id="btn-stop" class="danger">Stop</button>
+          <button id="btn-resume" style="display:none;" class="primary">Resume</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Hero -->
+    <div class="hero">
+      <div class="core-box">
+        <canvas id="core" width="320" height="320"></canvas>
+        <div class="core-meta">
+          <span id="mood-label">idle</span> · <span id="eye-label" style="color:var(--mist);">Aperture</span> · <span id="ram-label" style="color:var(--mist);">-- MB</span>
+        </div>
+      </div>
+      <div class="chat-box">
+        <div class="reply-area" id="transcript">
+          <div class="msg muted">Connected to local ItachiCore over authenticated 127.0.0.1 bridge. Fast-path commands run offline with zero API key; configure Gemini or another provider under <strong>AI &amp; Keys</strong> for reasoning and live voice.</div>
+        </div>
+        <form class="ask-row" id="ask-form">
+          <input type="text" id="ask-input" placeholder="Ask anything or type a command (English / Hindi / Hinglish)…" autocomplete="off" />
+          <button type="submit" class="primary" id="ask-send">Send</button>
+        </form>
+        <div class="chips">
+          <button class="chip" data-cmd="what's my plan today">Today's plan</button>
+          <button class="chip" data-cmd="what is blocking me">Blockers</button>
+          <button class="chip" data-cmd="status">System status</button>
+          <button class="chip" data-cmd="help">What can you do?</button>
+          <button class="chip" data-cmd="what do you remember about Zorin OS">Recall memory</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tabs -->
+    <div class="tabs">
+      <button class="tab active" data-tab="today">Today &amp; Approvals</button>
+      <button class="tab" data-tab="memory">Memory</button>
+      <button class="tab" data-tab="ai">AI &amp; Keys</button>
+      <button class="tab" data-tab="ledger">Action Ledger</button>
+      <button class="tab" data-tab="system">Connectors &amp; System</button>
+    </div>
+
+    <!-- Today -->
+    <section class="panel active" id="tab-today">
+      <div class="row between">
+        <h2>Today &amp; Pending Approvals</h2>
+        <button id="btn-refresh-today">Refresh</button>
+      </div>
+      <div id="approvals-box"></div>
+      <div class="card">
+        <div class="row between">
+          <strong>Quick Add Task</strong>
+          <span class="muted" style="font-size:12px;">Runs via fast-path command</span>
+        </div>
+        <form class="row" id="task-form">
+          <input type="text" id="task-input" placeholder="e.g. edit Zorin OS video tomorrow" style="flex:1;min-width:200px;" />
+          <button type="submit" class="primary">Add task</button>
+        </form>
+      </div>
+      <div id="brief-box" class="card">
+        <div class="muted" style="font-size:12px;">Press <strong>Briefing</strong> above to generate today's live agenda and risk check from SQLite.</div>
+      </div>
+    </section>
+
+    <!-- Memory -->
+    <section class="panel" id="tab-memory">
+      <div class="row between">
+        <h2>Durable Memory (SQLite)</h2>
+        <div class="row">
+          <input type="text" id="mem-search" placeholder="Search memory…" style="width:190px;" />
+          <button id="btn-mem-search">Search</button>
+        </div>
+      </div>
+      <form class="row" id="mem-add-form">
+        <input type="text" id="mem-add-input" placeholder="Remember something (e.g. I upload every 3 days)" style="flex:1;min-width:220px;" />
+        <button type="submit" class="primary">Remember</button>
+      </form>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Entity</th><th>Key</th><th>Value</th><th>Certainty</th><th>Source</th><th></th></tr></thead>
+          <tbody id="mem-body"><tr><td colspan="6" class="empty">Loading…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- AI & Keys -->
+    <section class="panel" id="tab-ai">
+      <div class="row between">
+        <h2>AI Providers &amp; Local API Keys</h2>
+        <span class="badge ok" id="secrets-badge">secrets: checking…</span>
+      </div>
+      <div class="note-box">
+        Keys entered here go straight from this browser tab to your local <code class="mono">ItachiCore</code> over <code class="mono">127.0.0.1</code> and are stored in GNOME Keyring (or owner-only <code class="mono">0600</code> AES-256-GCM file). They are never displayed back or logged. On Google AI Studio's Free Tier, Google may use input to improve its products.
+      </div>
+      <div class="card">
+        <div class="row between">
+          <strong>Routing &amp; Privacy Controls</strong>
+          <div class="row">
+            <label class="sw"><input type="checkbox" id="chk-mind-cloud" /> Enable Online AI</label>
+            <label class="sw"><input type="checkbox" id="chk-cloud-private" /> Allow private mail/memory</label>
+          </div>
+        </div>
+        <div class="row" style="margin-top:6px;">
+          <label class="muted" style="font-size:12px;">Active provider</label>
+          <select id="sel-provider"></select>
+          <label class="muted" style="font-size:12px;">Daily request cap</label>
+          <input type="number" id="inp-day-cap" min="1" max="5000" value="200" style="width:90px;" />
+          <button id="btn-save-routing" class="primary">Save routing</button>
+        </div>
+      </div>
+      <div class="grid-2" id="providers-grid"></div>
+      <div class="card">
+        <div class="row between">
+          <strong>Voice Provider Preference</strong>
+          <span class="muted mono" id="voice-live-info" style="font-size:11px;">local</span>
+        </div>
+        <div class="row">
+          <select id="sel-voice-provider">
+            <option value="gemini">Gemini Live (gemini-4-live / gemini-live-1)</option>
+            <option value="local">Local only (Whisper + Kokoro / espeak-ng)</option>
+          </select>
+          <input type="text" id="inp-gemini-voice" placeholder="Gemini voice (e.g. Charon)" style="width:180px;" />
+          <button id="btn-save-voice">Save voice</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Ledger -->
+    <section class="panel" id="tab-ledger">
+      <div class="row between">
+        <h2>Append-Only Action Ledger</h2>
+        <div class="row">
+          <span class="badge" id="ledger-badge">checking chain…</span>
+          <button id="btn-refresh-ledger">Refresh</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>#</th><th>Time</th><th>Phase</th><th>Capability</th><th>Origin</th><th>Objective</th></tr></thead>
+          <tbody id="ledger-body"><tr><td colspan="6" class="empty">Loading…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Connectors & System -->
+    <section class="panel" id="tab-system">
+      <div class="row between">
+        <h2>Connectors &amp; System Controls</h2>
+        <button id="btn-sync-connectors">Sync connectors</button>
+      </div>
+      <div class="grid-3" id="connectors-grid"></div>
+      <div class="grid-2">
+        <div class="card">
+          <strong>Behavior &amp; Safety</strong>
+          <div class="row">
+            <label class="muted" style="font-size:12px;">Autonomy</label>
+            <select id="sel-autonomy">
+              <option value="observer">Observer (read &amp; advise only)</option>
+              <option value="balanced">Balanced (routine reversible)</option>
+              <option value="autonomous">Autonomous (pre-authorized)</option>
+            </select>
+          </div>
+          <div class="row">
+            <label class="sw"><input type="checkbox" id="chk-original-eye" checked /> Original Golden Lattice eye (MIT)</label>
+            <label class="sw"><input type="checkbox" id="chk-reduced-motion" /> Reduced motion</label>
+            <label class="sw"><input type="checkbox" id="chk-ui-sound" checked /> Sound cues</label>
+          </div>
+        </div>
+        <div class="card">
+          <strong>Zorin OS Wayland Shortcuts</strong>
+          <div class="muted" style="font-size:12px;">GNOME Wayland blocks global key grabs. Bind these in <em>Settings → Keyboard → Custom Shortcuts</em>:</div>
+          <div class="mono" style="font-size:11px;line-height:1.7;">
+            Ctrl+Alt+V → ~/ITACHI/dist/app/itachi-cli listen<br/>
+            Ctrl+Alt+H → ~/ITACHI/dist/app/itachi-cli brief<br/>
+            Ctrl+Alt+End → ~/ITACHI/dist/app/itachi-cli stop
+          </div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="row between">
+          <strong>Usage This Month</strong>
+          <span class="muted" style="font-size:12px;">INR 0 default spending limit</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Provider</th><th>Requests</th><th>In</th><th>Out</th><th>Est. Cost</th></tr></thead>
+            <tbody id="usage-body"><tr><td colspan="5" class="empty">No usage recorded yet.</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </div>
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const TOKEN = "__ITACHI_UI_TOKEN__";
+    const $ = id => document.getElementById(id);
+    const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+    const uiState = {
+      connected: false,
+      halted: false,
+      mood: "idle",
+      muted: false,
+      deep: false,
+      originalEye: true,
+      reducedMotion: false,
+      soundEnabled: true,
+      level: 0.05,
+      hist: new Array(96).fill(0.03),
+      spin: 0,
+      aper: 0.24,
+      targetAper: 0.24,
+      deepAmt: 0,
+      targetDeep: 0,
+      ai: null,
+      settings: {},
+    };
+
+    function toast(msg, isErr = false) {
+      const el = $("toast");
+      el.textContent = msg;
+      el.className = "toast show" + (isErr ? " err" : "");
+      clearTimeout(toast._t);
+      toast._t = setTimeout(() => el.classList.remove("show"), 3600);
+    }
+
+    async function api(method, args = {}) {
+      const r = await fetch("/api/call", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Itachi-Token": TOKEN },
+        body: JSON.stringify({ method, args }),
+      });
+      const data = await r.json().catch(() => ({ error: "Bad response from bridge." }));
+      if (!r.ok || data.ok === false) throw new Error(data.error || `HTTP ${r.status}`);
+      return data.result;
+    }
+
+    // Minimal Web Audio modal synthesizer (zero samples, respects Mute & Sound toggle)
+    let actx = null;
+    function playCue(name) {
+      if (!uiState.soundEnabled || uiState.muted) return;
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      actx = actx || new AC();
+      if (actx.state === "suspended") actx.resume().catch(() => {});
+      const tone = (f, t, d, g) => {
+        const o = actx.createOscillator(), gn = actx.createGain();
+        o.type = "sine"; o.frequency.setValueAtTime(f, actx.currentTime + t);
+        gn.gain.setValueAtTime(0.0001, actx.currentTime + t);
+        gn.gain.linearRampToValueAtTime(g, actx.currentTime + t + 0.008);
+        gn.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime + t + d);
+        o.connect(gn); gn.connect(actx.destination);
+        o.start(actx.currentTime + t); o.stop(actx.currentTime + t + d + 0.02);
+      };
+      if (name === "done") { tone(587.33, 0, 0.14, 0.06); tone(880, 0.07, 0.22, 0.07); }
+      else if (name === "warn" || name === "dismiss") { tone(311, 0, 0.14, 0.06); tone(260, 0.1, 0.18, 0.05); }
+      else if (name === "listen" || name === "open") { tone(493.88, 0, 0.11, 0.05); }
+      else if (name === "heard") { tone(659.25, 0, 0.09, 0.05); }
+    }
+
+    function appendMsg(cls, text, meta = "") {
+      const box = $("transcript");
+      const div = document.createElement("div");
+      div.className = "msg " + cls;
+      div.textContent = text;
+      if (meta) {
+        const m = document.createElement("div");
+        m.className = "msg-meta";
+        m.textContent = meta;
+        div.appendChild(m);
+      }
+      box.appendChild(div);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    // Optical Core renderer (MIT-licensed 9-leaf Aperture + 12-line Golden Lattice)
+    const canvas = $("core"), ctx = canvas.getContext("2d");
+    const TAU = Math.PI * 2;
+    function drawCore(dt) {
+      const W = canvas.width, H = canvas.height, cx = W / 2, cy = H / 2, R = 104;
+      const lr = uiState.reducedMotion ? 1 : Math.min(1, dt * 6);
+      uiState.aper += (uiState.targetAper - uiState.aper) * lr;
+      uiState.deepAmt += (uiState.targetDeep - uiState.deepAmt) * lr;
+      if (!uiState.reducedMotion && (uiState.mood !== "idle" || uiState.deepAmt > 0.05))
+        uiState.spin += dt * (0.18 + uiState.deepAmt * 0.45);
+      uiState.hist.pop();
+      uiState.hist.unshift(uiState.mood === "listening" || uiState.mood === "speaking" ? Math.max(0.06, uiState.level) : uiState.mood === "thinking" ? 0.18 + 0.08 * Math.sin(performance.now() / 160) : 0.02);
+
+      ctx.clearRect(0, 0, W, H);
+      const isDeep = uiState.deepAmt > 0.25;
+      const accent = uiState.halted ? "rgba(248,113,113,.9)" : isDeep ? "rgba(245,184,92,.92)" : "rgba(128,219,237,.85)";
+
+      // Voice ring
+      for (let i = 0; i < 96; i++) {
+        const th = (i / 96) * TAU;
+        const age = Math.abs(((i + 48) % 96) - 48);
+        const amp = uiState.hist[Math.min(95, Math.floor(age * 1.9))];
+        const len = 2 + amp * 22;
+        const fade = 1 - age / 52;
+        if (fade <= 0.08) continue;
+        ctx.strokeStyle = uiState.halted ? `rgba(248,113,113,${0.18 + 0.6 * fade})` : isDeep ? `rgba(245,184,92,${0.18 + 0.68 * fade})` : `rgba(128,219,237,${0.16 + 0.68 * fade})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.sin(th) * (R + 12), cy + Math.cos(th) * (R + 12));
+        ctx.lineTo(cx + Math.sin(th) * (R + 12 + len), cy + Math.cos(th) * (R + 12 + len));
+        ctx.stroke();
+      }
+
+      // Smoked disc
+      const g = ctx.createRadialGradient(cx, cy, 8, cx, cy, R);
+      g.addColorStop(0, isDeep ? "rgba(38,24,10,.78)" : "rgba(14,22,28,.8)");
+      g.addColorStop(1, "rgba(10,12,15,.68)");
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.fill();
+
+      // 12-line Golden Lattice (Fx.hlsl MIT pattern)
+      if (uiState.deepAmt > 0.02) {
+        ctx.save(); ctx.translate(cx, cy); ctx.rotate(uiState.spin * 0.45);
+        ctx.globalAlpha = uiState.deepAmt;
+        ctx.strokeStyle = "#F5B85C"; ctx.lineWidth = 1.6;
+        const rL = R * 0.64, pts = [];
+        for (let j = 0; j < 12; j++) { const a = j * TAU / 12; pts.push([Math.sin(a) * rL, -Math.cos(a) * rL]); }
+        for (let j = 0; j < 12; j++) { const a = pts[j], b = pts[(j + 5) % 12]; ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); }
+        ctx.beginPath(); ctx.arc(0, 0, rL, 0, TAU); ctx.stroke();
+        ctx.restore();
+      }
+
+      // 9-leaf mechanical Aperture
+      ctx.save(); ctx.translate(cx, cy); ctx.beginPath(); ctx.arc(0, 0, R * 0.92, 0, TAU); ctx.clip();
+      for (let k = 0; k < 9; k++) {
+        const a = (TAU * k) / 9 + uiState.spin * 0.25 + uiState.aper * 1.3;
+        const tx = Math.cos(a), ty = Math.sin(a), nx = -ty, ny = tx;
+        const od = uiState.aper * R;
+        ctx.beginPath();
+        ctx.moveTo(tx * od - nx * R, ty * od - ny * R);
+        ctx.lineTo(tx * od + nx * R, ty * od + ny * R);
+        ctx.lineTo(Math.cos(a + 0.58) * R * 1.5, Math.sin(a + 0.58) * R * 1.5);
+        ctx.lineTo(tx * (od + uiState.deepAmt * 14) + nx * R * 0.6, ty * (od + uiState.deepAmt * 14) + ny * R * 0.6);
+        ctx.closePath();
+        const lm = 0.5 + 0.5 * (tx * -0.55 + ty * -0.83);
+        const lum = Math.round(18 + lm * 30);
+        ctx.fillStyle = `rgb(${lum},${lum + 4},${lum + 8})`; ctx.fill();
+        ctx.strokeStyle = accent; ctx.lineWidth = 1.25;
+        ctx.beginPath(); ctx.moveTo(tx * od - nx * R, ty * od - ny * R); ctx.lineTo(tx * od + nx * R, ty * od + ny * R); ctx.stroke();
+      }
+      ctx.restore();
+
+      // Center lens
+      const lr0 = (uiState.mood === "listening" || uiState.mood === "speaking") ? 11 + uiState.level * 5 : 9;
+      ctx.fillStyle = uiState.halted ? "#f87171" : isDeep ? "#ffe6ad" : "#f1f6f9";
+      ctx.beginPath(); ctx.arc(cx, cy, lr0, 0, TAU); ctx.fill();
+
+      // 5 mount segments
+      const b = [0.12, 1.02, 2.47, 3.40, 5.06, TAU + 0.12];
+      for (let i = 0; i < 5; i++) {
+        const mid = (b[i] + b[i + 1]) / 2, half = (b[i + 1] - b[i]) / 2 - 0.03;
+        ctx.strokeStyle = "rgba(40,48,58,.95)"; ctx.lineWidth = 8;
+        ctx.beginPath(); ctx.arc(cx, cy, R * 1.05, mid - half, mid + half); ctx.stroke();
+        ctx.strokeStyle = accent; ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.arc(cx, cy, R * 1.05, mid - half * 0.72, mid + half * 0.72); ctx.stroke();
+      }
+    }
+
+    let lastFrame = performance.now();
+    (function loop(now) {
+      drawCore(Math.min(0.05, (now - lastFrame) / 1000));
+      lastFrame = now;
+      requestAnimationFrame(loop);
+    })(lastFrame);
+
+    function setMood(m) {
+      uiState.mood = m;
+      $("mood-label").textContent = uiState.halted ? "halted" : m;
+      uiState.targetAper = m === "thinking" ? 0.52 : m === "listening" || m === "speaking" ? 0.36 : 0.24;
+      uiState.targetDeep = m === "thinking" || uiState.deep ? 1 : 0;
+      $("rail-line").className = "rail-line" + (uiState.halted ? " halted" : uiState.targetDeep > 0.5 ? " deep" : "");
+    }
+
+    // Live clock
+    function tickClock() { $("clock").textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); }
+    tickClock(); setInterval(tickClock, 15000);
+
+    // Data loaders
+    async function refreshStatus() {
+      try {
+        const s = await api("status");
+        uiState.connected = true;
+        uiState.halted = !!s.halted;
+        $("core-dot").className = "dot " + (s.halted ? "err" : "ok");
+        $("status-line").textContent = s.halted ? "EMERGENCY STOP ACTIVE" : `Core ready · ${s.autonomy || "balanced"}`;
+        $("ram-label").textContent = `${s.memoryMb ?? "--"} MB`;
+        $("btn-resume").style.display = s.halted ? "" : "none";
+        $("btn-stop").style.display = s.halted ? "none" : "";
+        if (s.platform) {
+          $("plat-badge").textContent = `${s.platform.os} · ${s.platform.session}`;
+          $("secrets-badge").textContent = `secrets: ${s.platform.secretsBackend}`;
+          $("secrets-badge").className = "badge ok";
+        }
+        $("ledger-badge").textContent = s.historyIntact ? "hash chain intact" : "CHAIN BROKEN";
+        $("ledger-badge").className = "badge " + (s.historyIntact ? "ok" : "err");
+        renderApprovals(s.pending || []);
+        setMood(uiState.mood);
+      } catch (e) {
+        uiState.connected = false;
+        $("core-dot").className = "dot warn";
+        $("status-line").textContent = "Core offline / reconnecting…";
+      }
+    }
+
+    function renderApprovals(list) {
+      const box = $("approvals-box");
+      if (!list.length) { box.innerHTML = ""; return; }
+      box.innerHTML = list.map(a => `
+        <div class="card" style="border-color:rgba(245,184,92,.45);">
+          <div class="row between">
+            <strong style="color:var(--amber);">Approval needed · ${esc(a.capability)}</strong>
+            <span class="badge warn">${esc(a.origin)}</span>
+          </div>
+          <div>${esc(a.summary)}</div>
+          <div class="muted" style="font-size:12px;">${esc(a.reason)}</div>
+          <div class="row" style="margin-top:4px;">
+            <button class="primary" onclick="decideApproval('${esc(a.id)}', true)">Approve</button>
+            <button class="danger" onclick="decideApproval('${esc(a.id)}', false)">Decline</button>
+          </div>
+        </div>
+      `).join("");
+    }
+    window.decideApproval = async (id, yes) => {
+      try {
+        const r = await api(yes ? "approve" : "decline", { id });
+        appendMsg("itachi", r.text || (yes ? "Approved." : "Declined."), yes ? "approval given" : "approval declined");
+        playCue(yes ? "done" : "dismiss");
+        refreshStatus();
+      } catch (e) { toast(e.message, true); }
+    };
+
+    async function loadMemory(q = "") {
+      try {
+        const rows = await api("memory", q ? { query: q } : {});
+        const tb = $("mem-body");
+        if (!rows || !rows.length) { tb.innerHTML = `<tr><td colspan="6" class="empty">No memory entries found.</td></tr>`; return; }
+        tb.innerHTML = rows.map(r => `
+          <tr>
+            <td><strong>${esc(r.entity)}</strong><br/><span class="muted" style="font-size:11px;">${esc(r.kind)}</span></td>
+            <td class="mono">${esc(r.key)}</td>
+            <td>${esc(r.value)}</td>
+            <td><span class="badge ${r.certainty === "confirmed" ? "ok" : "warn"}">${esc(r.certainty)}</span></td>
+            <td class="muted">${esc(r.source)}</td>
+            <td style="text-align:right;white-space:nowrap;">
+              <button onclick="forgetMem('${esc(r.id)}')" class="danger" style="padding:3px 8px;font-size:11px;">Forget</button>
+            </td>
+          </tr>
+        `).join("");
+      } catch (e) { $("mem-body").innerHTML = `<tr><td colspan="6" class="empty">${esc(e.message)}</td></tr>`; }
+    }
+    window.forgetMem = async id => {
+      if (!confirm("Forget this memory permanently?")) return;
+      try { await api("memory.forget", { id }); toast("Forgotten."); loadMemory($("mem-search").value.trim()); }
+      catch (e) { toast(e.message, true); }
+    };
+
+    async function loadLedger() {
+      try {
+        const rows = await api("history", { limit: 60 });
+        const tb = $("ledger-body");
+        if (!rows || !rows.length) { tb.innerHTML = `<tr><td colspan="6" class="empty">No actions recorded yet.</td></tr>`; return; }
+        tb.innerHTML = rows.map(r => `
+          <tr>
+            <td class="mono tabular">${esc(r.seq)}</td>
+            <td class="mono tabular muted">${esc(new Date(r.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }))}</td>
+            <td><span class="badge ${r.phase === "verified" ? "ok" : r.phase === "denied" || r.phase === "stopped" || r.phase === "failed" ? "err" : "sig"}">${esc(r.phase)}</span></td>
+            <td class="mono">${esc(r.capability)}</td>
+            <td>${esc(r.origin)}</td>
+            <td>${esc(r.objective)}</td>
+          </tr>
+        `).join("");
+      } catch (e) { $("ledger-body").innerHTML = `<tr><td colspan="6" class="empty">${esc(e.message)}</td></tr>`; }
+    }
+
+    async function loadSettingsAndAi() {
+      try {
+        const [settings, ai] = await Promise.all([api("settings"), api("ai")]);
+        uiState.settings = settings || {};
+        uiState.ai = ai;
+        $("chk-mind-cloud").checked = settings["mind.cloud"] === "true";
+        $("chk-cloud-private").checked = settings["cloud.private"] === "true";
+        $("inp-day-cap").value = settings["cloud.day"] || "200";
+        $("sel-voice-provider").value = settings["voice.provider"] || "gemini";
+        $("inp-gemini-voice").value = settings["voice.gemini"] || "Charon";
+        $("voice-live-info").textContent = ai.voice === "gemini" ? "Gemini key saved" : "local fallback";
+        $("sel-autonomy").value = (settings["autonomy"] || "balanced").toLowerCase();
+        uiState.muted = settings["mute"] === "true";
+        $("btn-mute").textContent = uiState.muted ? "Unmute" : "Mute";
+        uiState.originalEye = (settings["eye"] || "original") !== "sharingan";
+        $("chk-original-eye").checked = uiState.originalEye;
+        $("eye-label").textContent = uiState.originalEye ? "Golden Lattice" : "Sharingan";
+        uiState.reducedMotion = settings["motion.reduced"] === "true";
+        $("chk-reduced-motion").checked = uiState.reducedMotion;
+        $("app").classList.toggle("no-motion", uiState.reducedMotion);
+
+        $("sel-provider").innerHTML = (ai.providers || []).map(p =>
+          `<option value="${esc(p.id)}" ${p.id === ai.chosen ? "selected" : ""}>${esc(p.name)}${p.key ? " ✓" : ""}</option>`
+        ).join("");
+
+        const secretName = id => id === "gemini" ? "gemini" : "ai." + id;
+        $("providers-grid").innerHTML = (ai.providers || []).map(p => `
+          <div class="card">
+            <div class="row between">
+              <strong>${esc(p.name)}</strong>
+              <span class="badge ${p.key ? "ok" : ""}">${p.key ? "key saved" : "no key"}</span>
+            </div>
+            <div class="muted" style="font-size:11px;">${esc(p.cost)}</div>
+            ${p.id === "custom" ? `<input type="url" id="url-${esc(p.id)}" placeholder="http://127.0.0.1:11434/v1" value="${esc(settings["cloud.url"] || "")}" />` : ""}
+            <div class="row">
+              <input type="password" id="key-${esc(p.id)}" placeholder="${p.key ? "Saved (paste to replace)" : "Paste API key"}" style="flex:1;min-width:120px;" autocomplete="new-password" />
+              <button onclick="saveKey('${esc(p.id)}','${esc(secretName(p.id))}')" class="primary">Save</button>
+              ${p.key ? `<button onclick="clearKey('${esc(secretName(p.id))}')" class="danger">Remove</button>` : ""}
+            </div>
+            <div class="row">
+              <input type="text" id="model-${esc(p.id)}" placeholder="Model ID (e.g. gemini-flash-latest)" value="${esc(p.model || "")}" style="flex:1;min-width:120px;" />
+              <button onclick="saveModel('${esc(p.id)}')">Set model</button>
+              <button onclick="testProvider('${esc(p.id)}')">Test</button>
+            </div>
+            <div id="test-${esc(p.id)}" class="mono muted" style="font-size:11px;"></div>
+          </div>
+        `).join("");
+      } catch (e) { toast(e.message, true); }
+    }
+
+    window.saveKey = async (id, secName) => {
+      const inp = $("key-" + id);
+      const val = inp.value.trim();
+      if (!val) { toast("Paste a key first.", true); return; }
+      try {
+        await api("secret.set", { name: secName, value: val });
+        inp.value = "";
+        if (id === "custom" && $("url-custom")) await api("settings.set", { key: "cloud.url", value: $("url-custom").value.trim() });
+        toast(`Saved ${secName} securely to local store.`);
+        playCue("done");
+        loadSettingsAndAi();
+      } catch (e) { toast(e.message, true); }
+    };
+    window.clearKey = async secName => {
+      if (!confirm(`Remove stored key '${secName}'?`)) return;
+      try { await api("secret.set", { name: secName, value: "" }); toast("Key removed."); loadSettingsAndAi(); }
+      catch (e) { toast(e.message, true); }
+    };
+    window.saveModel = async id => {
+      const m = $("model-" + id).value.trim();
+      try {
+        if (id === "custom" && $("url-custom")) await api("settings.set", { key: "cloud.url", value: $("url-custom").value.trim() });
+        await api("settings.set", { key: "cloud.model." + id, value: m });
+        toast(`Model set to ${m || "(default)"}.`);
+      } catch (e) { toast(e.message, true); }
+    };
+    window.testProvider = async id => {
+      const out = $("test-" + id);
+      out.textContent = "Testing connection & tool call…";
+      try {
+        if (id === "custom" && $("url-custom")) await api("settings.set", { key: "cloud.url", value: $("url-custom").value.trim() });
+        const m = await api("ai.models", { id });
+        if (m.suggested && !$("model-" + id).value.trim()) {
+          $("model-" + id).value = m.suggested;
+          await api("settings.set", { key: "cloud.model." + id, value: m.suggested });
+        }
+        const t = await api("ai.try", { id });
+        out.textContent = `OK · ${t.model} · ${t.ms} ms · tools: ${t.tools ? "yes" : "no"}`;
+        playCue("done");
+      } catch (e) { out.textContent = "Failed: " + e.message; playCue("warn"); }
+    };
+
+    async function loadSystem() {
+      try {
+        const [conns, usage] = await Promise.all([api("connectors"), api("usage")]);
+        $("connectors-grid").innerHTML = (conns || []).map(c => `
+          <div class="card">
+            <div class="row between">
+              <strong style="text-transform:capitalize;">${esc(c.id)}</strong>
+              <span class="badge ${c.state === "ok" || c.state === "connected" ? "ok" : c.state === "setup" ? "" : "warn"}">${esc(c.state)}</span>
+            </div>
+            <div class="muted" style="font-size:12px;">${esc(c.detail || "")}</div>
+          </div>
+        `).join("") || `<div class="empty">No connectors reported.</div>`;
+
+        const ub = $("usage-body");
+        if (!usage || !usage.length) ub.innerHTML = `<tr><td colspan="5" class="empty">No external API usage recorded this month.</td></tr>`;
+        else ub.innerHTML = usage.map(u => `<tr><td class="mono">${esc(u.provider)}</td><td class="tabular">${esc(u.requests)}</td><td class="tabular">${esc(u.unitsIn)}</td><td class="tabular">${esc(u.unitsOut)}</td><td class="tabular">${esc((u.cost || 0).toFixed(4))}</td></tr>`).join("");
+      } catch (e) { toast(e.message, true); }
+    }
+
+    // Wire UI Events
+    document.querySelectorAll(".tab").forEach(btn => btn.addEventListener("click", () => {
+      document.querySelectorAll(".tab").forEach(b => b.classList.toggle("active", b === btn));
+      document.querySelectorAll(".panel").forEach(p => p.classList.toggle("active", p.id === "tab-" + btn.dataset.tab));
+      if (btn.dataset.tab === "memory") loadMemory($("mem-search").value.trim());
+      if (btn.dataset.tab === "ledger") loadLedger();
+      if (btn.dataset.tab === "ai") loadSettingsAndAi();
+      if (btn.dataset.tab === "system") loadSystem();
+    }));
+
+    async function sendAsk(text) {
+      if (!text.trim()) return;
+      appendMsg("owner", text);
+      setMood("thinking");
+      $("ask-send").disabled = true;
+      try {
+        const r = await api("ask", { text, via: "ui", speak: false });
+        const meta = [r.intent, `${Math.round(r.ms || 0)} ms`, r.deep ? "deep" : "fast", r.approval ? `approval ${r.approval}` : ""].filter(Boolean).join(" · ");
+        appendMsg("itachi", r.text || "(Done.)", meta);
+        playCue(r.ok === false ? "warn" : "done");
+        refreshStatus();
+      } catch (e) {
+        appendMsg("err", e.message);
+        playCue("warn");
+      } finally {
+        $("ask-send").disabled = false;
+        setMood("idle");
+      }
+    }
+
+    $("ask-form").addEventListener("submit", e => {
+      e.preventDefault();
+      const v = $("ask-input").value;
+      $("ask-input").value = "";
+      sendAsk(v);
+    });
+    document.querySelectorAll(".chip").forEach(c => c.addEventListener("click", () => sendAsk(c.dataset.cmd)));
+    $("task-form").addEventListener("submit", async e => {
+      e.preventDefault();
+      const v = $("task-input").value.trim();
+      if (!v) return;
+      $("task-input").value = "";
+      await sendAsk("add a task: " + v);
+      $("btn-refresh-today").click();
+    });
+    $("mem-add-form").addEventListener("submit", async e => {
+      e.preventDefault();
+      const v = $("mem-add-input").value.trim();
+      if (!v) return;
+      $("mem-add-input").value = "";
+      await sendAsk("remember that " + v);
+      loadMemory($("mem-search").value.trim());
+    });
+    $("btn-mem-search").addEventListener("click", () => loadMemory($("mem-search").value.trim()));
+    $("mem-search").addEventListener("keydown", e => { if (e.key === "Enter") loadMemory($("mem-search").value.trim()); });
+    $("btn-refresh-today").addEventListener("click", refreshStatus);
+    $("btn-refresh-ledger").addEventListener("click", () => { refreshStatus(); loadLedger(); });
+    $("btn-sync-connectors").addEventListener("click", async () => {
+      try { await api("connectors.sync"); toast("Connectors synced."); loadSystem(); }
+      catch (e) { toast(e.message, true); }
+    });
+    $("btn-brief").addEventListener("click", async () => {
+      try {
+        const spoken = await api("brief");
+        $("brief-box").innerHTML = `<strong>Today's Briefing</strong><div style="margin-top:4px;">${esc(spoken)}</div>`;
+        appendMsg("itachi", spoken, "briefing");
+        playCue("open");
+      } catch (e) { toast(e.message, true); }
+    });
+    $("btn-listen").addEventListener("click", async () => {
+      try { await api("listen"); playCue("listen"); } catch (e) { toast(e.message, true); }
+    });
+    $("btn-stop").addEventListener("click", async () => {
+      try { await api("stop"); uiState.halted = true; playCue("dismiss"); refreshStatus(); } catch (e) { toast(e.message, true); }
+    });
+    $("btn-resume").addEventListener("click", async () => {
+      try { await api("resume"); uiState.halted = false; playCue("done"); refreshStatus(); } catch (e) { toast(e.message, true); }
+    });
+    $("btn-mute").addEventListener("click", async () => {
+      uiState.muted = !uiState.muted;
+      $("btn-mute").textContent = uiState.muted ? "Unmute" : "Mute";
+      try { await api("settings.set", { key: "mute", value: uiState.muted ? "true" : "false" }); } catch (e) {}
+    });
+    $("btn-save-routing").addEventListener("click", async () => {
+      try {
+        await api("settings.set", { key: "mind.cloud", value: $("chk-mind-cloud").checked ? "true" : "false" });
+        await api("settings.set", { key: "cloud.private", value: $("chk-cloud-private").checked ? "true" : "false" });
+        await api("settings.set", { key: "cloud.provider", value: $("sel-provider").value });
+        await api("settings.set", { key: "cloud.day", value: String($("inp-day-cap").value || 200) });
+        toast("AI routing saved.");
+        loadSettingsAndAi();
+      } catch (e) { toast(e.message, true); }
+    });
+    $("btn-save-voice").addEventListener("click", async () => {
+      try {
+        await api("settings.set", { key: "voice.provider", value: $("sel-voice-provider").value });
+        await api("settings.set", { key: "voice.gemini", value: $("inp-gemini-voice").value.trim() || "Charon" });
+        toast("Voice settings saved.");
+      } catch (e) { toast(e.message, true); }
+    });
+    $("sel-autonomy").addEventListener("change", async e => {
+      try { await api("settings.set", { key: "autonomy", value: e.target.value }); toast(`Autonomy set to ${e.target.value}.`); refreshStatus(); }
+      catch (err) { toast(err.message, true); }
+    });
+    $("chk-original-eye").addEventListener("change", async e => {
+      uiState.originalEye = e.target.checked;
+      $("eye-label").textContent = uiState.originalEye ? "Golden Lattice" : "Sharingan";
+      try { await api("settings.set", { key: "eye", value: uiState.originalEye ? "original" : "sharingan" }); } catch (err) {}
+    });
+    $("chk-reduced-motion").addEventListener("change", async e => {
+      uiState.reducedMotion = e.target.checked;
+      $("app").classList.toggle("no-motion", uiState.reducedMotion);
+      try { await api("settings.set", { key: "motion.reduced", value: uiState.reducedMotion ? "true" : "false" }); } catch (err) {}
+    });
+    $("chk-ui-sound").addEventListener("change", e => { uiState.soundEnabled = e.target.checked; });
+
+    // Live SSE from ItachiCore
+    function connectSse() {
+      const es = new EventSource(`/api/events?token=${encodeURIComponent(TOKEN)}`);
+      es.addEventListener("core.link", e => {
+        const d = JSON.parse(e.data);
+        if (d.connected) refreshStatus();
+        else { $("core-dot").className = "dot warn"; $("status-line").textContent = "Core disconnected — waiting…"; }
+      });
+      es.addEventListener("mood", e => { try { setMood(JSON.parse(e.data).mood || "idle"); } catch {} });
+      es.addEventListener("level", e => { try { uiState.level = JSON.parse(e.data).v || 0; } catch {} });
+      es.addEventListener("sound", e => { try { playCue(JSON.parse(e.data).name); } catch {} });
+      es.addEventListener("caption", e => {
+        try { const d = JSON.parse(e.data); if (d.text) appendMsg(d.who === "owner" ? "owner" : "itachi", d.text, "voice"); } catch {}
+      });
+      es.addEventListener("core", e => {
+        try { const d = JSON.parse(e.data); uiState.deep = d.state === "open"; setMood(uiState.deep ? "thinking" : "idle"); } catch {}
+      });
+      es.addEventListener("clear", () => { uiState.deep = false; setMood("idle"); });
+      es.addEventListener("scene", e => {
+        try {
+          const s = JSON.parse(e.data).scene;
+          if (s && s.kind === "notice" && Array.isArray(s.parts)) {
+            const texts = s.parts.map(p => p.text).filter(Boolean).join(" ");
+            if (texts) toast(texts);
+          }
+        } catch {}
+      });
+    }
+
+    refreshStatus();
+    loadSettingsAndAi();
+    connectSse();
+    setInterval(refreshStatus, 10_000);
+  </script>
+</body>
+</html>

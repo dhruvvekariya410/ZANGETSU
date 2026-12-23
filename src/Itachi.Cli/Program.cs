@@ -11,8 +11,9 @@ using Itachi.Core.Wire;
 // itachi-cli mcp                              serve other assistants on this PC (off until “mcp” is turned on)
 // itachi-cli <method> name=value …            any other request the core understands
 Console.OutputEncoding = Encoding.UTF8;
-if (args.Length == 0) { Console.WriteLine("itachi-cli ask \"…\" | status | history | approve id=… | settings | settings.set key=… value=… | key gemini|google.client|google.secret|github | import-key gemini GOOGLE_API_KEY | stop | resume | quit"); return 0; }
+if (args.Length == 0) { Console.WriteLine("itachi-cli ui [--open] [port=3737] | ask \"…\" | status | history | approve id=… | settings | settings.set key=… value=… | key gemini|google.client|google.secret|github | import-key gemini GOOGLE_API_KEY | stop | resume | quit"); return 0; }
 if (args[0] == "mcp") return await Mcp.Serve();
+if (args[0] == "ui") return await UiServer.Serve(args.Skip(1).ToArray());
 using var c = new PipeClient(); try { await c.Connect(4000); } catch (Exception e) when (e is TimeoutException or IOException) { Console.Error.WriteLine("ITACHI isn't running."); return 2; }
 try
 {

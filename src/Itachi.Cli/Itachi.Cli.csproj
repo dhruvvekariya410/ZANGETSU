@@ -1,4 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType><AssemblyName>itachi-cli</AssemblyName><RootNamespace>Itachi.Cli</RootNamespace></PropertyGroup>
-  <ItemGroup><ProjectReference Include="..\Itachi.Core\Itachi.Core.csproj" /></ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="ui\index.html" LogicalName="ui.index.html" />
+    <ProjectReference Include="..\Itachi.Core\Itachi.Core.csproj" />
+  </ItemGroup>
 </Project>
