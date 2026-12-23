@@ -39,7 +39,9 @@ public sealed class Host : IDisposable
         // The owner clicked a tab or a card in the explainer, or closed it.
         k.On("guide", a => { if (a.Bool("closed") == true) { k.Voice?.Pause(); k.Explainer.Closed(); } else if (k.Explainer.Now != null) { var at = ((int)(a.Num("tab") ?? 0), (int)(a.Num("card") ?? 0)); if (k.Voice != null) _ = k.Voice.Tour(at, "en"); else k.Explainer.Point(at.Item1, at.Item2); } return Done; });
         k.On("sharingan", a => { k.Assistant.Eye(a.Bool("on") != false); return Done; });
-        k.On("stop", _ => { Emergency("a command"); return Done; }); k.On("resume", _ => { k.Guardian.Resume(Origin.Owner); return Done; });
+        k.On("stop", _ => { Emergency("a command"); return Done; });
+        k.On("resume", _ => { ResumeNow("a command"); return Done; });
+        k.On("halt.toggle", _ => { if (k.Guardian.Halted) ResumeNow("shortcut/ui"); else Emergency("shortcut/ui"); return Task.FromResult<object?>(new { halted = k.Guardian.Halted }); });
         k.On("quit", a => { k.Pipe.Broadcast("quit"); _ = Task.Delay(250).ContinueWith(t => _quit.TrySetResult()); return Done; });
         k.On("brief", _ => { var p = k.Plan(); var b = k.Briefer.Start(p, k.Issues(p), null, null); k.Show(b.Scene); return Task.FromResult<object?>(b.Spoken); });
 
@@ -68,13 +70,27 @@ public sealed class Host : IDisposable
         k.On("audio", async _ => await Itachi.Voice.Devices.List());
         k.Connectors ??= new(k);
         k.On("connectors", _ => Task.FromResult<object?>(k.Connectors.Report())); k.On("connectors.sync", async _ => { await k.Connectors.SyncAll(true, _stop.Token); return k.Connectors.Report(); });
-        k.On("google.signin", async _ => await k.Connectors.Google.SignIn(u => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(u) { UseShellExecute = true }), _stop.Token)); k.On("google.signout", async _ => { await k.Connectors.Google.SignOut(_stop.Token); return new { ok = true }; });
+        k.On("google.signin", async _ => await k.Connectors.Google.SignIn(OpenUrl, _stop.Token)); k.On("google.signout", async _ => { await k.Connectors.Google.SignOut(_stop.Token); return new { ok = true }; });
         k.On("chats.import", async a => { var f = a.Str("file")!; var (n, u, s) = await Task.Run(() => k.Chats.Import(f)); return new { added = n, updated = u, skipped = s }; }); k.On("chats", a => Task.FromResult<object?>(a.Str("query") is { Length: > 0 } q ? k.Chats.Search(q, 20).Select(x => new { x.Id, x.Source, x.Title, x.At, x.Piece }) : k.Chats.Counts())); k.On("chats.forget", a => Task.FromResult<object?>(new { ok = k.Chats.Forget(a.Str("id")!) }));
         k.On("agent.tools", _ => Task.FromResult<object?>(Tools.Agents(k).Select(t => new { name = t.Name, description = t.What, inputSchema = t.Parameters })));
         k.On("agent.call", async a => { var t = Tools.Agents(k).FirstOrDefault(x => x.Name == a.Str("name")) ?? throw new KeyNotFoundException("That isn't offered."); k.Events.Publish("agent.call", new { tool = t.Name }, Origin.Model, "mcp"); try { return new { text = await t.Run(a.GetProperty("args"), k.Guardian.Stop), failed = false }; } catch (Exception e) when (e is ArgumentException or KeyNotFoundException or InvalidOperationException) { return new { text = e.Message, failed = true }; } });
         k.On("workflows", _ => Task.FromResult<object?>(k.Workflows.All())); k.On("workflows.forget", a => Task.FromResult<object?>(new { ok = k.Workflows.Forget(a.Str("name")!) }));
         k.On("phone.pair", a => Task.FromResult<object?>(k.Connectors.Get<Phone>().Pair(a.Str("url") ?? ""))); k.On("phone.unpair", async _ => { await k.Connectors.Get<Phone>().Unpair(_stop.Token); return new { ok = true }; });
         k.On("cut.silence", async a => { var f = a.Str("file")!; return await k.Guardian.Run(new("media.process", new { file = f }, Origin.Owner, "command", "Remove silence"), $"Remove silence from a copy of {Path.GetFileName(f)}", c => Media.CutSilence(f, pause: a.Num("pause") ?? .7, c: c)); });
+    }
+
+    static void OpenUrl(string url)
+    {
+        if (OperatingSystem.IsLinux())
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo("xdg-open") { UseShellExecute = false, RedirectStandardError = true };
+            psi.ArgumentList.Add(url);
+            System.Diagnostics.Process.Start(psi)?.Dispose();
+        }
+        else
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true })?.Dispose();
+        }
     }
 
     static Task<object?> Done => Task.FromResult<object?>(new { ok = true });
@@ -116,7 +132,8 @@ public sealed class Host : IDisposable
         var p = k.Plan(); var b = k.Briefer.Start(p, k.Issues(p), null, null); k.Show(b.Scene); k.Attention.Said(today); if (k.Voice != null) _ = k.Voice.Say(b.Spoken, "en");
     }
 
-    public void Emergency(string how) { k.Guardian.EmergencyStop(how); k.Assistant.Interrupt(); k.Pipe.Broadcast("clear"); k.Pipe.Broadcast("pointer.clear", new { now = true }); k.Pipe.Broadcast("sound", new { name = "dismiss" }); k.Show(new("notice", [new Notice("Everything is stopped. Say or type “resume” when you want me back.", "warn")], null, 12)); }
+    public void Emergency(string how) { k.Guardian.EmergencyStop(how); k.Assistant.Interrupt(); k.Pipe.Broadcast("halted", new { halted = true }); k.Pipe.Broadcast("clear"); k.Pipe.Broadcast("pointer.clear", new { now = true }); k.Pipe.Broadcast("sound", new { name = "dismiss" }); k.Show(new("notice", [new Notice("Halted mode is ON. Press the same shortcut or say “resume” to return to normal.", "warn")], null, 12)); }
+    public void ResumeNow(string how) { k.Guardian.Resume(Origin.Owner); k.Pipe.Broadcast("halted", new { halted = false }); k.Pipe.Broadcast("sound", new { name = "done" }); k.Show(new("notice", [new Notice("Back to normal mode. ZANGETSU is ready.", "good")], null, 6)); }
 
     public async Task Run(CancellationToken outside = default)
     {

@@ -49,7 +49,7 @@ public sealed class Secrets(string folder)
         var bin = Itachi.Hands.PlatformInfo.FindTool("secret-tool");
         if (bin == null) return false;
         var psi = new System.Diagnostics.ProcessStartInfo(bin) { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardError = true, CreateNoWindow = true };
-        foreach (var a in new[] { "store", $"--label=ITACHI {name}", "service", "itachi", "name", Clean(name) }) psi.ArgumentList.Add(a);
+        foreach (var a in new[] { "store", $"--label=ZANGETSU {name}", "service", "itachi", "name", Clean(name) }) psi.ArgumentList.Add(a);
         try
         {
             using var p = System.Diagnostics.Process.Start(psi); if (p == null) return false;

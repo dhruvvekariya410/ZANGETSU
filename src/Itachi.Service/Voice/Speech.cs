@@ -59,9 +59,10 @@ public sealed class Ears : IDisposable
     {
         var known = File.ReadLines(Where.Kws("tokens.txt")).Select(l => l.Split(' ')[0]).ToHashSet();
         // Taken from what this model really hears across 15 voices, not from how the name is spelled.
-        string[] say = ["▁IT A CH I", "▁IT ▁A R CH I", "▁IT ▁A R CH I E", "▁IT ▁A R CH Y", "▁IT ' S ▁A R CH I", "▁IT AL CH I", "▁IT ▁TA CH I", "▁IT ▁TA UGH T CH Y", "▁IT ▁TA UGH T ▁YOU", "▁IT AL TI", "▁IT ▁A R G Y", "▁IT ▁TA UN CH Y", "▁IT ▁A CH I", "▁AT TA CH I", "▁AT TA CH Y", "▁AT TA CH E", "▁HE Y ▁AT TA CH I", "▁HE Y ▁IT ▁A R CH I", "▁E T A CH I", "▁IT ▁DA R K I",
+        string[] say = ["▁ZAN G ET S U", "▁ZAN G ET SO", "▁Z AN G ET S U", "▁ZA N G ET S U", "▁SAN G ET S U", "▁Z AN GET S U", "▁ZAN GET S U",
+            "▁IT A CH I", "▁IT ▁A R CH I", "▁IT ▁A R CH I E", "▁IT ▁A R CH Y", "▁IT ' S ▁A R CH I", "▁IT AL CH I", "▁IT ▁TA CH I", "▁IT ▁TA UGH T CH Y", "▁IT ▁TA UGH T ▁YOU", "▁IT AL TI", "▁IT ▁A R G Y", "▁IT ▁TA UN CH Y", "▁IT ▁A CH I", "▁AT TA CH I", "▁AT TA CH Y", "▁AT TA CH E", "▁HE Y ▁AT TA CH I", "▁HE Y ▁IT ▁A R CH I", "▁E T A CH I", "▁IT ▁DA R K I",
             "▁JA V AS", "▁JA R VI S", "▁JA R V IS", "▁JA R V I S", "▁JA V AS T", "▁JA D A VI CE", "▁JE DI VI S", "▁JE T ▁OF ▁HIS", "▁JU D A VI CE", "▁HE Y ▁JA V AS", "▁HE Y ▁JA R VI S", "▁PA Y ▁JA V AS", "▁PA Y ▁JA R VI S"];
-        return string.Join('\n', say.Where(s => s.Split(' ').All(known.Contains)).Select(s => s + (s.Contains("▁J") ? " @JARVIS" : " @ITACHI")));
+        return string.Join('\n', say.Where(s => s.Split(' ').All(known.Contains)).Select(s => s + (s.StartsWith("▁Z") || s.StartsWith("▁SAN G") ? " @ZANGETSU" : s.Contains("▁J") ? " @JARVIS" : " @ITACHI")));
     }
 
     public void Hear(float[] frame)
@@ -94,7 +95,7 @@ public sealed class Whisper(Settings settings) : IDisposable
     static string Exe => Path.Combine(Paths.Models, "bin", "whisper", "Release", "whisper-server.exe"); static string Model => Path.Combine(Paths.Models, "asr", "ggml-large-v3-turbo-q5_0.bin");
     public static bool Installed => File.Exists(Exe) && File.Exists(Model); public bool Running => _p is { HasExited: false };
     // Names the model would otherwise mishear. It is a hint to the recogniser, nothing more.
-    string Hint => "ITACHI, GitHub, Blender, OBS, YouTube, thumbnail, sponsor, render, script. " + settings.Get("voice.words", "");
+    string Hint => "Zangetsu, GitHub, Blender, OBS, YouTube, thumbnail, sponsor, render, script. " + settings.Get("voice.words", "");
 
     public async Task Ready(CancellationToken c = default)
     {
@@ -141,6 +142,7 @@ public sealed class Whisper(Settings settings) : IDisposable
     {
         t = Regex.Replace(t, @"\[[^\]]*\]|\([^)]*\)|♪", "").ReplaceLineEndings(" "); t = Regex.Replace(t, @"\s+", " ").Trim(); if (Regex.IsMatch(t, @"^(thank you( for watching| very much)?|thanks for watching|bye|you|\.+|please subscribe.*|subtitles by.*|धन्यवाद|सब्सक्राइब.*)[.! ।]*$", RegexOptions.IgnoreCase)) return "";
         t = Regex.Replace(t, @"\b(j[ae]r?[vw][iae]s|jarviz|jarvish)\b|जार?्?विस|जार्विस|जारविस|जाविस", "Jarvis", RegexOptions.IgnoreCase);
+        t = Regex.Replace(t, @"\b(z[ae]n ?g[ae]t ?s[uo]|san ?get ?su|zan ?get ?so|zan ?getsu|zan ?gatsu|zangets)\b|ज़?ा?नगेटसू|ज़?ांगेट्सु|जंगेट्सु|जांगेटसू", "Zangetsu", RegexOptions.IgnoreCase);
         return Regex.Replace(t, @"\b(it+[aā]+[ck]?h?[iey]+|etachi|hitachi|a?tachi|ittaki|itatchi)\b|इटाची|इताची|इट्टाची|ईटाची", "ITACHI", RegexOptions.IgnoreCase);
     }
     public void Trim(TimeSpan idle) { if (Running && Environment.TickCount64 - _used > idle.TotalMilliseconds) Stop(); }

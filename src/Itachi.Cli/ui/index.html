@@ -3,14 +3,15 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ITACHI Cockpit</title>
+  <title>ZANGETSU Cockpit</title>
   <style>
     :root {
       --ground: #0d0f11;
       --surface: #14181d;
       --surface-2: #1a2027;
+      --surface-3: #101419;
       --border: rgba(241, 246, 249, 0.11);
-      --border-strong: rgba(128, 219, 237, 0.42);
+      --border-strong: rgba(128, 219, 237, 0.44);
       --ice: #f1f6f9;
       --mist: #9aa7b2;
       --signal: #80dbed;
@@ -34,15 +35,18 @@
       line-height: 1.45;
       -webkit-font-smoothing: antialiased;
     }
+    a { color: var(--signal); text-decoration: none; }
+    a:hover { text-decoration: underline; }
     .tabular { font-variant-numeric: tabular-nums; }
     .mono { font-family: var(--mono); }
     .muted { color: var(--mist); }
-    .wrap { max-width: 1120px; margin: 0 auto; padding: 14px 18px 36px; display: flex; flex-direction: column; gap: 14px; }
+    .wrap { max-width: 1160px; margin: 0 auto; padding: 14px 18px 36px; display: flex; flex-direction: column; gap: 14px; }
+    .wrap.viz-mode { max-width: 1280px; min-height: 100vh; padding: 14px 20px 24px; }
 
     /* Top Thin Rail */
     .rail-bar { display: flex; flex-direction: column; align-items: center; gap: 8px; }
     .rail-line {
-      height: 2px; width: min(460px, 90%);
+      height: 2px; width: min(500px, 90%);
       background: linear-gradient(90deg, transparent, rgba(128,219,237,.85) 35%, rgba(241,246,249,.95) 50%, rgba(128,219,237,.85) 65%, transparent);
       box-shadow: 0 0 12px rgba(128,219,237,.45);
       transition: all .3s ease;
@@ -52,25 +56,25 @@
       box-shadow: 0 0 14px rgba(245,184,92,.5);
     }
     .rail-line.halted {
-      background: linear-gradient(90deg, transparent, rgba(248,113,113,.9) 35%, rgba(255,220,220,.95) 50%, rgba(248,113,113,.9) 65%, transparent);
-      box-shadow: 0 0 14px rgba(248,113,113,.5);
+      background: linear-gradient(90deg, transparent, rgba(248,113,113,.95) 35%, rgba(255,220,220,.95) 50%, rgba(248,113,113,.95) 65%, transparent);
+      box-shadow: 0 0 16px rgba(248,113,113,.55);
     }
     .topbar {
       width: 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
       padding: 8px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
     }
-    .brand { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+    .brand { display: flex; align-items: center; gap: 10px; font-size: 13px; flex-wrap: wrap; }
     .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--mist); flex-shrink: 0; }
     .dot.ok { background: var(--green); box-shadow: 0 0 8px rgba(110,231,183,.55); }
     .dot.warn { background: var(--amber); }
-    .dot.err { background: var(--red); }
-    .brand strong { letter-spacing: .12em; font-weight: 600; font-size: 13px; }
+    .dot.err { background: var(--red); box-shadow: 0 0 8px rgba(248,113,113,.6); }
+    .brand strong { letter-spacing: .14em; font-weight: 600; font-size: 13px; }
     .actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 
     button, input, select, textarea { font: inherit; color: var(--ice); }
     button {
       background: var(--surface-2); border: 1px solid var(--border); border-radius: 7px;
-      padding: 6px 11px; font-size: 12px; cursor: pointer; transition: border-color .15s, background .15s;
+      padding: 6px 11px; font-size: 12px; cursor: pointer; transition: border-color .15s, background .15s, color .15s;
     }
     button:hover { border-color: var(--border-strong); }
     button:disabled { opacity: .45; cursor: not-allowed; }
@@ -79,6 +83,26 @@
     button.danger { border-color: rgba(248,113,113,.5); color: var(--red); }
     button.danger:hover { background: rgba(248,113,113,.12); }
     button.amber { border-color: rgba(245,184,92,.5); color: var(--amber); }
+    button.good { background: rgba(110,231,183,.14); border-color: rgba(110,231,183,.45); color: var(--green); font-weight: 500; }
+
+    /* Single Halted Mode ON/OFF Toggle */
+    button.halt-toggle {
+      display: inline-flex; align-items: center; gap: 7px;
+      padding: 6px 12px; border-radius: 99px; font-weight: 500;
+      border-color: rgba(110,231,183,.38); background: rgba(110,231,183,.07); color: var(--ice);
+    }
+    button.halt-toggle .pill-dot {
+      width: 8px; height: 8px; border-radius: 50%; background: var(--green);
+      box-shadow: 0 0 6px rgba(110,231,183,.6); transition: all .2s;
+    }
+    button.halt-toggle.on {
+      border-color: rgba(248,113,113,.7); background: rgba(248,113,113,.18); color: #ffd4d4;
+      box-shadow: 0 0 12px rgba(248,113,113,.22);
+    }
+    button.halt-toggle.on .pill-dot {
+      background: var(--red); box-shadow: 0 0 8px rgba(248,113,113,.85);
+    }
+
     input[type=text], input[type=password], input[type=url], input[type=number], select {
       background: #0b0d10; border: 1px solid var(--border); border-radius: 7px; padding: 7px 10px; font-size: 13px; outline: none;
     }
@@ -86,12 +110,13 @@
 
     /* Hero: Core + Command Bar */
     .hero {
-      display: grid; grid-template-columns: 280px 1fr; gap: 16px; align-items: center;
+      display: grid; grid-template-columns: 270px 1fr; gap: 16px; align-items: center;
       padding: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
     }
     @media (max-width: 780px) { .hero { grid-template-columns: 1fr; justify-items: center; } }
     .core-box { display: flex; flex-direction: column; align-items: center; gap: 6px; }
-    canvas#core { width: 220px; height: 220px; display: block; }
+    canvas#core { width: 216px; height: 216px; display: block; }
+    .viz-mode canvas#core { width: 270px; height: 270px; }
     .core-meta { font-size: 12px; color: var(--mist); text-align: center; }
     .core-meta span { color: var(--signal); }
 
@@ -104,7 +129,7 @@
     .msg { font-size: 13px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
     .msg.owner { color: var(--mist); }
     .msg.owner::before { content: "You · "; color: var(--signal); font-weight: 500; }
-    .msg.itachi { color: var(--ice); }
+    .msg.zangetsu { color: var(--ice); }
     .msg.err { color: var(--red); }
     .msg-meta { font-size: 11px; color: var(--mist); font-family: var(--mono); margin-top: 2px; }
     .ask-row { display: flex; gap: 8px; }
@@ -112,10 +137,90 @@
     .chips { display: flex; flex-wrap: wrap; gap: 6px; }
     .chip { font-size: 11px; padding: 4px 8px; color: var(--mist); background: transparent; }
 
+    /* Visualisation Stage */
+    .viz-layout { display: grid; grid-template-columns: 320px 1fr; gap: 16px; align-items: start; }
+    @media (max-width: 900px) { .viz-layout { grid-template-columns: 1fr; } }
+    .viz-stage-left {
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 18px 16px; display: flex; flex-direction: column; align-items: center; gap: 12px;
+    }
+    .viz-bars {
+      width: 100%; height: 34px; display: flex; align-items: flex-end; justify-content: center; gap: 3px;
+    }
+    .viz-bar {
+      width: 5px; min-height: 4px; border-radius: 99px;
+      background: linear-gradient(180deg, var(--signal), rgba(128,219,237,.22));
+      transition: height .08s linear;
+    }
+    .viz-bar.halted { background: linear-gradient(180deg, var(--red), rgba(248,113,113,.2)); }
+    .viz-bar.deep { background: linear-gradient(180deg, var(--amber), rgba(245,184,92,.25)); }
+    .viz-caption {
+      width: 100%; background: #0b0d10; border: 1px solid var(--border); border-radius: 8px;
+      padding: 10px 12px; font-size: 12px; min-height: 54px; display: flex; flex-direction: column; gap: 4px;
+    }
+    .viz-scene-wrap {
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 18px; min-height: 360px; display: flex; flex-direction: column; gap: 14px;
+    }
+    .scene-stack { display: flex; flex-direction: column; gap: 12px; }
+    .scene-headline { font-size: 20px; font-weight: 600; line-height: 1.25; }
+    .scene-sub { font-size: 13px; color: var(--mist); margin-top: 4px; }
+    .scene-source { font-size: 11px; color: var(--mist); font-family: var(--mono); border-top: 1px solid var(--border); padding-top: 8px; }
+    .facts-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
+    .fact-cell { background: var(--surface-3); border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px; }
+    .fact-label { font-size: 11px; color: var(--mist); text-transform: uppercase; letter-spacing: .04em; }
+    .fact-val { font-size: 13px; font-weight: 500; margin-top: 2px; word-break: break-word; }
+    .portrait-card {
+      display: flex; gap: 14px; align-items: center; flex-wrap: wrap;
+      background: var(--surface-3); border: 1px solid var(--border); border-radius: 8px; padding: 12px;
+    }
+    .portrait-card img { width: 132px; height: 132px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); background: #090b0d; }
+    .guide-pics { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+    .guide-pic { background: var(--surface-3); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+    .guide-pic img { width: 100%; height: 128px; object-fit: cover; display: block; background: #090b0d; }
+    .guide-pic .cap { padding: 7px 9px; font-size: 11px; color: var(--mist); }
+    .guide-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+    .guide-tab { padding: 5px 11px; font-size: 12px; border-radius: 99px; }
+    .guide-tab.active { border-color: var(--signal); background: rgba(128,219,237,.14); color: var(--signal); font-weight: 500; }
+    .guide-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; }
+    .guide-card {
+      text-align: left; background: var(--surface-3); border: 1px solid var(--border); border-radius: 8px;
+      padding: 10px 12px; cursor: pointer; transition: border-color .2s, background .2s, transform .15s;
+    }
+    .guide-card:hover { border-color: var(--border-strong); }
+    .guide-card.pointer-active {
+      border-color: var(--signal); background: rgba(128,219,237,.12);
+      box-shadow: 0 0 0 1px rgba(128,219,237,.3), 0 0 18px rgba(128,219,237,.14);
+    }
+    .agenda-item {
+      display: flex; justify-content: space-between; gap: 12px; align-items: flex-start;
+      background: var(--surface-3); border: 1px solid var(--border); border-left: 3px solid var(--signal);
+      border-radius: 7px; padding: 9px 11px;
+    }
+    .agenda-item.warn { border-left-color: var(--amber); }
+    .agenda-item.good { border-left-color: var(--green); }
+    .agenda-item.quiet { border-left-color: var(--mist); }
+    .tl-row { display: flex; flex-direction: column; gap: 5px; }
+    .tl-track { position: relative; height: 22px; background: #0a0d10; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+    .tl-bar {
+      position: absolute; top: 2px; bottom: 2px; min-width: 6px; border-radius: 4px;
+      background: rgba(128,219,237,.55); border: 1px solid var(--signal);
+    }
+    .tl-bar.warn { background: rgba(245,184,92,.45); border-color: var(--amber); }
+    .tl-bar.good { background: rgba(110,231,183,.45); border-color: var(--green); }
+    .prog-track { height: 10px; background: #0a0d10; border: 1px solid var(--border); border-radius: 99px; overflow: hidden; }
+    .prog-fill { height: 100%; background: linear-gradient(90deg, var(--signal), var(--green)); transition: width .25s ease; }
+    .task-steps { display: flex; flex-direction: column; gap: 5px; width: 100%; }
+    .task-step { font-size: 12px; display: flex; gap: 7px; align-items: center; color: var(--mist); }
+    .task-step.done { color: var(--green); }
+    .task-step.now { color: var(--ice); font-weight: 500; }
+
     /* Tabs */
     .tabs { display: flex; gap: 6px; overflow-x: auto; white-space: nowrap; padding-bottom: 2px; }
-    .tab { padding: 7px 13px; font-size: 12px; background: var(--surface); }
+    .tab { padding: 7px 13px; font-size: 12px; background: var(--surface); display: inline-flex; align-items: center; gap: 6px; }
     .tab.active { border-color: var(--signal); color: var(--signal); background: rgba(128,219,237,.08); font-weight: 500; }
+    .tab-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--signal); display: none; }
+    .tab-dot.show { display: inline-block; }
     .panel {
       background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
       padding: 16px; display: none; flex-direction: column; gap: 14px;
@@ -131,7 +236,13 @@
     @media (max-width: 780px) { .grid-2, .grid-3 { grid-template-columns: 1fr; } }
     .card {
       background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px;
-      padding: 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0;
+      padding: 12px; display: flex; flex-direction: column; gap: 7px; min-width: 0;
+    }
+    .step-list { margin: 0; padding-left: 18px; font-size: 12px; color: var(--mist); display: flex; flex-direction: column; gap: 3px; }
+    .copy-box {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      background: #0b0d10; border: 1px solid var(--border); border-radius: 7px; padding: 7px 10px;
+      font-size: 11px; overflow-x: auto;
     }
     .badge {
       display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-family: var(--mono);
@@ -146,7 +257,7 @@
     th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
     th { color: var(--mist); font-weight: 500; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
     .toast {
-      position: fixed; bottom: 16px; right: 16px; max-width: 360px; z-index: 50;
+      position: fixed; bottom: 16px; right: 16px; max-width: 380px; z-index: 50;
       padding: 10px 14px; border-radius: 8px; background: #10151b; border: 1px solid var(--border-strong);
       font-size: 12px; display: none; box-shadow: 0 12px 32px rgba(0,0,0,.45);
     }
@@ -156,10 +267,20 @@
       padding: 10px 12px; border-radius: 8px; border: 1px solid rgba(245,184,92,.35);
       background: rgba(245,184,92,.06); font-size: 12px; color: #f6d59a;
     }
+    .halted-banner {
+      display: none; padding: 10px 14px; border-radius: 8px;
+      border: 1px solid rgba(248,113,113,.55); background: rgba(248,113,113,.1);
+      color: #ffd4d4; font-size: 12px; justify-content: space-between; align-items: center; gap: 10px;
+    }
+    .halted-banner.show { display: flex; }
     .empty { font-size: 12px; color: var(--mist); padding: 12px 0; }
     label.sw { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; color: var(--ice); }
     label.sw input { accent-color: var(--signal); }
     .no-motion * { transition-duration: 0.01ms !important; }
+    .viz-only { display: none; }
+    .viz-mode .cockpit-only { display: none !important; }
+    .viz-mode .viz-only { display: flex; }
+    .viz-mode #viz-host { display: block; }
   </style>
 </head>
 <body>
@@ -169,50 +290,60 @@
       <div class="topbar">
         <div class="brand">
           <span class="dot" id="core-dot"></span>
-          <strong>ITACHI</strong>
+          <strong>ZANGETSU</strong>
           <span class="muted tabular" id="status-line">Connecting to core…</span>
           <span class="badge" id="plat-badge">linux</span>
         </div>
         <div class="actions">
           <span class="muted mono tabular" id="clock" style="font-size:12px;margin-right:4px;">--:--</span>
+          <button id="btn-pop-viz" class="cockpit-only primary" title="Open live visual stage in its own window">Pop-out Visuals</button>
+          <button id="btn-back-cockpit" class="viz-only" title="Return to full Cockpit">Cockpit</button>
           <button id="btn-brief">Briefing</button>
           <button id="btn-listen">Listen</button>
           <button id="btn-mute">Mute</button>
-          <button id="btn-stop" class="danger">Stop</button>
-          <button id="btn-resume" style="display:none;" class="primary">Resume</button>
+          <button id="btn-halt" class="halt-toggle" title="Toggle Halted Mode ON/OFF (same as Shift+Ctrl+Alt+C)">
+            <span class="pill-dot"></span>
+            <span id="halt-label">Halted: OFF</span>
+          </button>
         </div>
       </div>
     </div>
 
-    <!-- Hero -->
-    <div class="hero">
-      <div class="core-box">
+    <div class="halted-banner" id="halted-banner">
+      <span><strong>Halted Mode is ON.</strong> Actions and autonomous work are paused. Click the switch or press <code class="mono">Shift+Ctrl+Alt+C</code> to resume normal mode.</span>
+      <button id="btn-banner-resume" class="good">Resume Normal Mode</button>
+    </div>
+
+    <!-- Cockpit Hero -->
+    <div class="hero cockpit-only">
+      <div class="core-box" id="core-slot-hero">
         <canvas id="core" width="320" height="320"></canvas>
         <div class="core-meta">
-          <span id="mood-label">idle</span> · <span id="eye-label" style="color:var(--mist);">Aperture</span> · <span id="ram-label" style="color:var(--mist);">-- MB</span>
+          <span id="mood-label">idle</span> · <span id="eye-label" style="color:var(--mist);">Golden Lattice</span> · <span id="ram-label" style="color:var(--mist);">-- MB</span>
         </div>
       </div>
       <div class="chat-box">
         <div class="reply-area" id="transcript">
-          <div class="msg muted">Connected to local ItachiCore over authenticated 127.0.0.1 bridge. Fast-path commands run offline with zero API key; configure Gemini or another provider under <strong>AI &amp; Keys</strong> for reasoning and live voice.</div>
+          <div class="msg muted">Connected to local ZANGETSU core over authenticated <code class="mono">127.0.0.1</code> bridge. Fast-path commands run offline with zero API key; configure Gemini or another provider under <strong>AI &amp; Keys</strong> for reasoning and live voice.</div>
         </div>
         <form class="ask-row" id="ask-form">
-          <input type="text" id="ask-input" placeholder="Ask anything or type a command (English / Hindi / Hinglish)…" autocomplete="off" />
+          <input type="text" id="ask-input" placeholder="Ask ZANGETSU anything (English / Hindi / Hinglish)…" autocomplete="off" />
           <button type="submit" class="primary" id="ask-send">Send</button>
         </form>
         <div class="chips">
           <button class="chip" data-cmd="what's my plan today">Today's plan</button>
           <button class="chip" data-cmd="what is blocking me">Blockers</button>
+          <button class="chip" data-cmd="explain black holes visually">Visual explain</button>
           <button class="chip" data-cmd="status">System status</button>
           <button class="chip" data-cmd="help">What can you do?</button>
-          <button class="chip" data-cmd="what do you remember about Zorin OS">Recall memory</button>
         </div>
       </div>
     </div>
 
-    <!-- Tabs -->
-    <div class="tabs">
+    <!-- Cockpit Tabs -->
+    <div class="tabs cockpit-only">
       <button class="tab active" data-tab="today">Today &amp; Approvals</button>
+      <button class="tab" data-tab="viz">Visualisation <span class="tab-dot" id="viz-dot"></span></button>
       <button class="tab" data-tab="memory">Memory</button>
       <button class="tab" data-tab="ai">AI &amp; Keys</button>
       <button class="tab" data-tab="ledger">Action Ledger</button>
@@ -220,7 +351,7 @@
     </div>
 
     <!-- Today -->
-    <section class="panel active" id="tab-today">
+    <section class="panel active cockpit-only" id="tab-today">
       <div class="row between">
         <h2>Today &amp; Pending Approvals</h2>
         <button id="btn-refresh-today">Refresh</button>
@@ -241,8 +372,52 @@
       </div>
     </section>
 
+    <!-- Visualisation (Embedded & moved to full stage in /viz mode) -->
+    <section class="panel" id="tab-viz">
+      <div class="row between cockpit-only">
+        <h2>Live Visualisation Window</h2>
+        <div class="row">
+          <button id="btn-viz-brief">Show Briefing</button>
+          <button id="btn-viz-demo">Explain Black Holes Visually</button>
+          <button id="btn-viz-status">System Status</button>
+          <button id="btn-viz-pop2" class="primary">Open Floating /viz Window</button>
+        </div>
+      </div>
+      <div class="viz-layout" id="viz-host">
+        <div class="viz-stage-left">
+          <div id="core-slot-viz" class="core-box"></div>
+          <div class="viz-bars" id="viz-bars"></div>
+          <div class="viz-caption" id="viz-caption">
+            <span class="muted" style="font-size:11px;">LIVE CAPTION</span>
+            <span id="viz-caption-text" class="muted">Waiting for voice or command…</span>
+          </div>
+          <div id="viz-task-box" class="task-steps" style="display:none;"></div>
+          <form class="ask-row viz-only" id="viz-ask-form" style="width:100%;">
+            <input type="text" id="viz-ask-input" placeholder="Ask ZANGETSU…" autocomplete="off" />
+            <button type="submit" class="primary">Go</button>
+          </form>
+        </div>
+        <div class="viz-scene-wrap">
+          <div class="row between">
+            <span class="badge sig" id="scene-mode-badge">standby</span>
+            <span class="muted mono" id="scene-updated" style="font-size:11px;">No scene yet</span>
+          </div>
+          <div id="scene-container" class="scene-stack">
+            <div class="empty">
+              No active visual scene yet. Trigger <strong>Show Briefing</strong>, ask ZANGETSU to <em>“explain &lt;topic&gt; visually”</em>, or click a quick button above to render real charts, timelines, guides, portraits, and approvals here.
+            </div>
+            <div class="row">
+              <button onclick="quickViz('brief')">Today's Briefing</button>
+              <button onclick="quickViz('explain black holes visually')">Explain Black Holes</button>
+              <button onclick="quickViz('status')">System Status</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- Memory -->
-    <section class="panel" id="tab-memory">
+    <section class="panel cockpit-only" id="tab-memory">
       <div class="row between">
         <h2>Durable Memory (SQLite)</h2>
         <div class="row">
@@ -263,7 +438,7 @@
     </section>
 
     <!-- AI & Keys -->
-    <section class="panel" id="tab-ai">
+    <section class="panel cockpit-only" id="tab-ai">
       <div class="row between">
         <h2>AI Providers &amp; Local API Keys</h2>
         <span class="badge ok" id="secrets-badge">secrets: checking…</span>
@@ -309,7 +484,7 @@
     </section>
 
     <!-- Ledger -->
-    <section class="panel" id="tab-ledger">
+    <section class="panel cockpit-only" id="tab-ledger">
       <div class="row between">
         <h2>Append-Only Action Ledger</h2>
         <div class="row">
@@ -326,12 +501,97 @@
     </section>
 
     <!-- Connectors & System -->
-    <section class="panel" id="tab-system">
+    <section class="panel cockpit-only" id="tab-system">
       <div class="row between">
-        <h2>Connectors &amp; System Controls</h2>
-        <button id="btn-sync-connectors">Sync connectors</button>
+        <h2>Connect Apps &amp; System Controls</h2>
+        <button id="btn-sync-connectors" class="primary">Sync All Apps Now</button>
       </div>
-      <div class="grid-3" id="connectors-grid"></div>
+
+      <!-- Easy Connect Wizards -->
+      <div class="grid-2">
+        <!-- Google Suite -->
+        <div class="card">
+          <div class="row between">
+            <strong>Google Suite (Gmail, Calendar, Drive, Sheets, YouTube)</strong>
+            <span class="badge" id="google-suite-badge">checking…</span>
+          </div>
+          <ol class="step-list">
+            <li>Open <a href="https://console.cloud.google.com/apis/library" target="_blank" rel="noopener noreferrer">Google API Library</a> and enable Gmail, Calendar, Drive, Sheets, and YouTube Data API v3.</li>
+            <li>In <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer">Credentials</a>, create an <strong>OAuth Client ID → Desktop app</strong>.</li>
+            <li>Paste the Client ID &amp; Secret below, save, then click <strong>Sign in with Google</strong>.</li>
+          </ol>
+          <div class="row">
+            <input type="password" id="inp-google-client" placeholder="Google OAuth Client ID" style="flex:1;min-width:160px;" autocomplete="new-password" />
+            <input type="password" id="inp-google-secret" placeholder="Client Secret (optional for PKCE)" style="flex:1;min-width:160px;" autocomplete="new-password" />
+          </div>
+          <div class="row">
+            <label class="sw"><input type="checkbox" id="chk-google-drafts" /> Allow Gmail reply drafts</label>
+            <label class="sw"><input type="checkbox" id="chk-sheets-sp" /> Sync ZANGETSU sponsorship sheet</label>
+          </div>
+          <div class="row">
+            <button id="btn-google-save">Save Credentials</button>
+            <button id="btn-google-signin" class="primary">Sign in with Google</button>
+            <button id="btn-google-signout" class="danger">Sign out</button>
+          </div>
+          <div id="google-msg" class="muted mono" style="font-size:11px;"></div>
+        </div>
+
+        <!-- GitHub -->
+        <div class="card">
+          <div class="row between">
+            <strong>GitHub</strong>
+            <span class="badge" id="github-badge">checking…</span>
+          </div>
+          <ol class="step-list">
+            <li>Open <a href="https://github.com/settings/tokens" target="_blank" rel="noopener noreferrer">GitHub Tokens</a> and create a read-only Personal Access Token.</li>
+            <li>Paste it below — saved straight into GNOME Keyring / encrypted store.</li>
+          </ol>
+          <div class="row">
+            <input type="password" id="inp-github-token" placeholder="Paste GitHub token (ghp_… / github_pat_…)" style="flex:1;min-width:180px;" autocomplete="new-password" />
+          </div>
+          <div class="row">
+            <button id="btn-github-connect" class="primary">Save &amp; Connect GitHub</button>
+            <button id="btn-github-remove" class="danger">Remove Token</button>
+          </div>
+          <div id="github-msg" class="muted mono" style="font-size:11px;"></div>
+        </div>
+
+        <!-- MCP -->
+        <div class="card">
+          <div class="row between">
+            <strong>MCP (Claude Desktop / Claude Code / Codex)</strong>
+            <span class="badge" id="mcp-badge">off</span>
+          </div>
+          <div class="muted" style="font-size:12px;">Lets other local AI tools read your ZANGETSU plan, memory, and tasks safely (no clicking, mail, or secrets).</div>
+          <label class="sw"><input type="checkbox" id="chk-mcp" /> Enable local MCP access</label>
+          <div class="copy-box">
+            <code class="mono" id="mcp-cmd">/home/&lt;you&gt;/ITACHI/dist/app/itachi-cli mcp</code>
+            <button onclick="copyText($('mcp-cmd').textContent)">Copy</button>
+          </div>
+        </div>
+
+        <!-- Phone Companion PWA -->
+        <div class="card">
+          <div class="row between">
+            <strong>Phone Companion PWA</strong>
+            <span class="badge" id="phone-badge">unpaired</span>
+          </div>
+          <div class="muted" style="font-size:12px;">End-to-end encrypted relay via your own Cloudflare Worker URL (<code class="mono">https://…</code>).</div>
+          <div class="row">
+            <input type="url" id="inp-phone-url" placeholder="https://your-worker.example.workers.dev" style="flex:1;min-width:180px;" />
+            <button id="btn-phone-pair" class="primary">Pair Phone</button>
+            <button id="btn-phone-unpair" class="danger">Unpair</button>
+          </div>
+          <div id="phone-pair-out" style="display:none;flex-direction:column;gap:6px;"></div>
+        </div>
+      </div>
+
+      <!-- Live Connectors Status -->
+      <div class="card">
+        <strong>All Connectors Status</strong>
+        <div class="grid-3" id="connectors-grid"></div>
+      </div>
+
       <div class="grid-2">
         <div class="card">
           <strong>Behavior &amp; Safety</strong>
@@ -356,7 +616,7 @@
             Shift+Ctrl+Alt+O → /home/&lt;you&gt;/ITACHI/ui.sh<br/>
             Shift+Ctrl+Alt+Z → /home/&lt;you&gt;/ITACHI/dist/app/itachi-cli listen<br/>
             Shift+Ctrl+Alt+X → /home/&lt;you&gt;/ITACHI/dist/app/itachi-cli brief<br/>
-            Shift+Ctrl+Alt+C → /home/&lt;you&gt;/ITACHI/dist/app/itachi-cli stop
+            Shift+Ctrl+Alt+C → /home/&lt;you&gt;/ITACHI/dist/app/itachi-cli stop (toggles Halted ON/OFF)
           </div>
         </div>
       </div>
@@ -380,6 +640,7 @@
     const TOKEN = "__ITACHI_UI_TOKEN__";
     const $ = id => document.getElementById(id);
     const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    const isVizWindow = location.pathname.startsWith("/viz") || new URLSearchParams(location.search).get("mode") === "viz";
 
     const uiState = {
       connected: false,
@@ -399,15 +660,53 @@
       targetDeep: 0,
       ai: null,
       settings: {},
+      scene: null,
+      guideTab: 0,
+      guideCard: -1,
+      pointerActive: false,
     };
+
+    // Enter floating Visualisation Window mode cleanly when opened at /viz
+    function setupLayoutMode() {
+      if (isVizWindow) {
+        document.title = "ZANGETSU · Visualisation Stage";
+        $("app").classList.add("viz-mode");
+        $("tab-viz").classList.add("active");
+        $("core-slot-viz").appendChild($("core"));
+        const meta = document.querySelector(".core-meta");
+        if (meta) $("core-slot-viz").appendChild(meta);
+      }
+      const barsEl = $("viz-bars");
+      for (let i = 0; i < 28; i++) {
+        const b = document.createElement("div");
+        b.className = "viz-bar";
+        b.style.height = "5px";
+        barsEl.appendChild(b);
+      }
+    }
+    setupLayoutMode();
+
+    function moveCoreTo(slotId) {
+      if (isVizWindow) return;
+      const slot = $(slotId);
+      if (!slot) return;
+      const c = $("core"), m = document.querySelector(".core-meta");
+      if (c && c.parentElement !== slot) slot.appendChild(c);
+      if (m && m.parentElement !== slot) slot.appendChild(m);
+    }
 
     function toast(msg, isErr = false) {
       const el = $("toast");
       el.textContent = msg;
       el.className = "toast show" + (isErr ? " err" : "");
       clearTimeout(toast._t);
-      toast._t = setTimeout(() => el.classList.remove("show"), 3600);
+      toast._t = setTimeout(() => el.classList.remove("show"), 3800);
     }
+
+    window.copyText = async text => {
+      try { await navigator.clipboard.writeText(text); toast("Copied to clipboard."); }
+      catch { toast("Copy failed — select text manually.", true); }
+    };
 
     async function api(method, args = {}) {
       const r = await fetch("/api/call", {
@@ -418,6 +717,10 @@
       const data = await r.json().catch(() => ({ error: "Bad response from bridge." }));
       if (!r.ok || data.ok === false) throw new Error(data.error || `HTTP ${r.status}`);
       return data.result;
+    }
+
+    function mediaUrl(filePath) {
+      return `/api/media?token=${encodeURIComponent(TOKEN)}&path=${encodeURIComponent(filePath)}`;
     }
 
     // Minimal Web Audio modal synthesizer (zero samples, respects Mute & Sound toggle)
@@ -439,28 +742,53 @@
       };
       if (name === "done") { tone(587.33, 0, 0.14, 0.06); tone(880, 0.07, 0.22, 0.07); }
       else if (name === "warn" || name === "dismiss") { tone(311, 0, 0.14, 0.06); tone(260, 0.1, 0.18, 0.05); }
-      else if (name === "listen" || name === "open") { tone(493.88, 0, 0.11, 0.05); }
+      else if (name === "listen" || name === "open" || name === "reveal") { tone(493.88, 0, 0.11, 0.05); }
       else if (name === "heard") { tone(659.25, 0, 0.09, 0.05); }
     }
 
     function appendMsg(cls, text, meta = "") {
       const box = $("transcript");
-      const div = document.createElement("div");
-      div.className = "msg " + cls;
-      div.textContent = text;
-      if (meta) {
-        const m = document.createElement("div");
-        m.className = "msg-meta";
-        m.textContent = meta;
-        div.appendChild(m);
+      if (box) {
+        const div = document.createElement("div");
+        div.className = "msg " + cls;
+        div.textContent = text;
+        if (meta) {
+          const m = document.createElement("div");
+          m.className = "msg-meta";
+          m.textContent = meta;
+          div.appendChild(m);
+        }
+        box.appendChild(div);
+        box.scrollTop = box.scrollHeight;
       }
-      box.appendChild(div);
-      box.scrollTop = box.scrollHeight;
+      const cap = $("viz-caption-text");
+      if (cap) {
+        cap.className = cls === "err" ? "msg err" : "";
+        cap.textContent = (cls === "owner" ? "You: " : cls === "zangetsu" ? "ZANGETSU: " : "") + text;
+      }
+    }
+
+    // Halted Mode ON/OFF single UI state sync
+    function applyHaltedUi(halted) {
+      uiState.halted = !!halted;
+      const btn = $("btn-halt");
+      btn.classList.toggle("on", uiState.halted);
+      $("halt-label").textContent = uiState.halted ? "Halted: ON · Resume" : "Halted: OFF";
+      $("halted-banner").classList.toggle("show", uiState.halted);
+      $("core-dot").className = "dot " + (uiState.halted ? "err" : uiState.connected ? "ok" : "warn");
+      $("status-line").textContent = uiState.halted
+        ? "HALTED MODE ON — paused"
+        : uiState.connected
+          ? `Core ready · ${uiState.lastAutonomy || "balanced"}`
+          : "Core offline / reconnecting…";
+      setMood(uiState.mood);
     }
 
     // Optical Core renderer (MIT-licensed 9-leaf Aperture + 12-line Golden Lattice)
     const canvas = $("core"), ctx = canvas.getContext("2d");
     const TAU = Math.PI * 2;
+    const vizBarEls = () => Array.from($("viz-bars").children);
+
     function drawCore(dt) {
       const W = canvas.width, H = canvas.height, cx = W / 2, cy = H / 2, R = 104;
       const lr = uiState.reducedMotion ? 1 : Math.min(1, dt * 6);
@@ -468,8 +796,19 @@
       uiState.deepAmt += (uiState.targetDeep - uiState.deepAmt) * lr;
       if (!uiState.reducedMotion && (uiState.mood !== "idle" || uiState.deepAmt > 0.05))
         uiState.spin += dt * (0.18 + uiState.deepAmt * 0.45);
+      const wave = uiState.halted ? 0.015 : (uiState.mood === "listening" || uiState.mood === "speaking") ? Math.max(0.06, uiState.level) : uiState.mood === "thinking" ? 0.18 + 0.08 * Math.sin(performance.now() / 160) : 0.025;
       uiState.hist.pop();
-      uiState.hist.unshift(uiState.mood === "listening" || uiState.mood === "speaking" ? Math.max(0.06, uiState.level) : uiState.mood === "thinking" ? 0.18 + 0.08 * Math.sin(performance.now() / 160) : 0.02);
+      uiState.hist.unshift(wave);
+
+      // Update linear bars in Visualisation stage
+      const bars = vizBarEls();
+      const cls = uiState.halted ? "viz-bar halted" : uiState.deepAmt > 0.25 ? "viz-bar deep" : "viz-bar";
+      for (let i = 0; i < bars.length; i++) {
+        const dist = Math.abs(i - bars.length / 2);
+        const h = Math.max(4, Math.min(32, (uiState.hist[Math.min(95, Math.floor(dist * 3))] || 0.02) * 85 + (uiState.halted ? 0 : Math.sin(performance.now() / 220 + i * 0.45) * (uiState.mood === "idle" ? 1.5 : 4))));
+        bars[i].style.height = h.toFixed(1) + "px";
+        bars[i].className = cls;
+      }
 
       ctx.clearRect(0, 0, W, H);
       const isDeep = uiState.deepAmt > 0.25;
@@ -561,6 +900,220 @@
       $("rail-line").className = "rail-line" + (uiState.halted ? " halted" : uiState.targetDeep > 0.5 ? " deep" : "");
     }
 
+    // Scene Renderer (all 11 Scene.cs Part types, strictly escaped text)
+    function fmtTime(iso) {
+      if (!iso) return "";
+      const d = new Date(iso);
+      return isNaN(d.getTime()) ? String(iso) : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    }
+
+    function renderChartSvg(part) {
+      const pts = part.points || [];
+      if (!pts.length) return "";
+      const W = 560, H = 180, padL = 44, padR = 16, padT = 18, padB = 34;
+      const vals = pts.map(p => Number(p.value) || 0);
+      const minV = Math.min(0, ...vals), maxV = Math.max(0, ...vals);
+      const span = Math.max(1e-6, maxV - minV);
+      const zeroY = padT + (maxV / span) * (H - padT - padB);
+      const bw = Math.max(8, Math.min(48, (W - padL - padR) / pts.length - 8));
+      const step = (W - padL - padR) / pts.length;
+      const bars = pts.map((p, idx) => {
+        const v = Number(p.value) || 0;
+        const x = padL + idx * step + (step - bw) / 2;
+        const yV = padT + ((maxV - v) / span) * (H - padT - padB);
+        const top = Math.min(yV, zeroY), bh = Math.max(2, Math.abs(zeroY - yV));
+        return `
+          <rect x="${x.toFixed(1)}" y="${top.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="3" fill="${v >= 0 ? "rgba(128,219,237,.78)" : "rgba(248,113,113,.7)"}" />
+          <text x="${(x + bw / 2).toFixed(1)}" y="${(H - 12).toFixed(1)}" text-anchor="middle" fill="#9aa7b2" font-size="10">${esc(p.label)}</text>
+          <text x="${(x + bw / 2).toFixed(1)}" y="${Math.max(11, top - 4).toFixed(1)}" text-anchor="middle" fill="#f1f6f9" font-size="10">${esc(Number.isInteger(v) ? v : v.toFixed(1))}${part.unit ? esc(part.unit) : ""}</text>
+        `;
+      }).join("");
+      return `
+        <div class="card">
+          <strong>${esc(part.title)}</strong>
+          <svg viewBox="0 0 ${W} ${H}" style="width:100%;max-height:220px;display:block;">
+            <line x1="${padL}" y1="${zeroY.toFixed(1)}" x2="${W - padR}" y2="${zeroY.toFixed(1)}" stroke="rgba(241,246,249,.22)" stroke-width="1" />
+            ${bars}
+          </svg>
+        </div>
+      `;
+    }
+
+    function renderPart(p) {
+      const t = (p.type || "").toLowerCase();
+      if (t === "headline") {
+        return `<div><div class="scene-headline">${esc(p.text)}</div>${p.sub ? `<div class="scene-sub">${esc(p.sub)}</div>` : ""}</div>`;
+      }
+      if (t === "facts") {
+        return `<div class="facts-grid">${(p.items || []).map(i => `<div class="fact-cell"><div class="fact-label">${esc(i.label)}</div><div class="fact-val">${esc(i.value)}</div></div>`).join("")}</div>`;
+      }
+      if (t === "portrait") {
+        return `
+          <div class="portrait-card">
+            ${p.image ? `<img src="${mediaUrl(p.image)}" alt="${esc(p.name)}" />` : ""}
+            <div style="flex:1;min-width:180px;">
+              <strong style="font-size:16px;">${esc(p.name)}</strong>
+              ${p.line ? `<div style="margin-top:4px;font-size:13px;">${esc(p.line)}</div>` : ""}
+              ${p.credit ? `<div class="muted mono" style="margin-top:6px;font-size:10px;">Credit: ${esc(p.credit)}</div>` : ""}
+            </div>
+          </div>`;
+      }
+      if (t === "agenda") {
+        return `
+          <div class="card">
+            ${p.heading ? `<strong>${esc(p.heading)}</strong>` : ""}
+            ${(p.items || []).map(i => `
+              <div class="agenda-item ${esc(i.tone || "normal")}">
+                <div>
+                  <div style="font-weight:500;">${esc(i.title)}</div>
+                  ${i.note ? `<div class="muted" style="font-size:12px;">${esc(i.note)}</div>` : ""}
+                </div>
+                ${i.when ? `<span class="badge ${i.tone === "warn" ? "warn" : i.tone === "good" ? "ok" : ""}">${esc(i.when)}</span>` : ""}
+              </div>
+            `).join("")}
+          </div>`;
+      }
+      if (t === "timeline") {
+        const fromMs = new Date(p.from).getTime(), toMs = new Date(p.to).getTime();
+        const span = Math.max(1, toMs - fromMs);
+        return `
+          <div class="card">
+            <div class="row between"><strong>Timeline</strong><span class="muted mono tabular" style="font-size:11px;">${esc(fmtTime(p.from))} → ${esc(fmtTime(p.to))}</span></div>
+            ${(p.marks || []).map(m => {
+              const s = new Date(m.at).getTime(), e = m.until ? new Date(m.until).getTime() : s + span * 0.05;
+              const left = Math.max(0, Math.min(96, ((s - fromMs) / span) * 100));
+              const w = Math.max(3, Math.min(100 - left, ((e - s) / span) * 100));
+              return `
+                <div class="tl-row">
+                  <div class="row between" style="font-size:12px;"><span>${esc(m.label)}</span><span class="muted mono tabular" style="font-size:11px;">${esc(fmtTime(m.at))}${m.until ? "–" + esc(fmtTime(m.until)) : ""}</span></div>
+                  <div class="tl-track"><div class="tl-bar ${esc(m.tone || "normal")}" style="left:${left.toFixed(1)}%;width:${w.toFixed(1)}%;"></div></div>
+                </div>`;
+            }).join("")}
+          </div>`;
+      }
+      if (t === "comparison") {
+        return `
+          <div class="card table-wrap">
+            <table>
+              <thead><tr>${(p.columns || []).map(c => `<th>${esc(c)}</th>`).join("")}</tr></thead>
+              <tbody>${(p.rows || []).map(r => `<tr>${r.map(v => `<td>${esc(v)}</td>`).join("")}</tr>`).join("")}</tbody>
+            </table>
+          </div>`;
+      }
+      if (t === "chart") return renderChartSvg(p);
+      if (t === "progress") {
+        const pct = Math.max(0, Math.min(100, Math.round((Number(p.fraction) || 0) * 100)));
+        return `<div class="card"><div class="row between"><strong>${esc(p.label)}</strong><span class="mono tabular">${pct}%</span></div><div class="prog-track"><div class="prog-fill" style="width:${pct}%"></div></div></div>`;
+      }
+      if (t === "notice") {
+        const bcol = p.tone === "warn" ? "rgba(245,184,92,.45)" : p.tone === "good" ? "rgba(110,231,183,.45)" : "var(--border)";
+        return `<div class="card" style="border-color:${bcol};white-space:pre-wrap;">${esc(p.text)}</div>`;
+      }
+      if (t === "ask") {
+        return `
+          <div class="card" style="border-color:rgba(245,184,92,.55);">
+            <strong style="color:var(--amber);">Approval Needed</strong>
+            <div>${esc(p.text)}</div>
+            ${p.detail ? `<div class="muted" style="font-size:12px;">${esc(p.detail)}</div>` : ""}
+            <div class="row">
+              <button class="primary" onclick="decideApproval('${esc(p.approvalId)}', true)">Approve</button>
+              <button class="danger" onclick="decideApproval('${esc(p.approvalId)}', false)">Decline</button>
+            </div>
+          </div>`;
+      }
+      if (t === "guide") {
+        const tabs = p.tabs || [];
+        const activeTab = Math.max(0, Math.min(tabs.length - 1, uiState.guideTab));
+        const cards = tabs[activeTab]?.cards || [];
+        return `
+          <div style="display:flex;flex-direction:column;gap:12px;">
+            <div>
+              <div class="scene-headline">${esc(p.title)}</div>
+              ${p.line ? `<div class="scene-sub">${esc(p.line)}</div>` : ""}
+            </div>
+            ${(p.pictures || []).length ? `
+              <div class="guide-pics">
+                ${p.pictures.map(pic => `
+                  <div class="guide-pic">
+                    <img src="${mediaUrl(pic.image)}" alt="${esc(pic.line)}" />
+                    <div class="cap">${esc(pic.line)}<br/><span class="mono" style="font-size:10px;opacity:.75;">${esc(pic.credit)}</span></div>
+                  </div>
+                `).join("")}
+              </div>` : ""}
+            <div class="guide-tabs">
+              ${tabs.map((tb, idx) => `<button class="guide-tab ${idx === activeTab ? "active" : ""}" onclick="selectGuideTab(${idx})">${esc(tb.name)}</button>`).join("")}
+            </div>
+            <div class="guide-cards">
+              ${cards.map((c, idx) => {
+                const hit = uiState.pointerActive && uiState.guideTab === activeTab && uiState.guideCard === idx;
+                return `
+                  <button class="guide-card ${hit ? "pointer-active" : ""}" onclick="selectGuideCard(${activeTab}, ${idx})">
+                    ${c.label ? `<div class="fact-label" style="color:var(--signal);">${esc(c.label)}</div>` : ""}
+                    <div style="font-size:12px;line-height:1.45;margin-top:3px;">${esc(c.text)}</div>
+                  </button>`;
+              }).join("")}
+            </div>
+          </div>`;
+      }
+      return `<div class="card muted">${esc(JSON.stringify(p))}</div>`;
+    }
+
+    function renderScene(scene, fromReplay = false) {
+      if (!scene || !Array.isArray(scene.parts)) return;
+      uiState.scene = scene;
+      const guidePart = scene.parts.find(p => (p.type || "").toLowerCase() === "guide");
+      if (guidePart) {
+        uiState.guideTab = Number.isInteger(guidePart.tab) ? guidePart.tab : 0;
+        uiState.guideCard = Number.isInteger(guidePart.card) ? guidePart.card : -1;
+        uiState.pointerActive = uiState.guideCard >= 0;
+      }
+      $("scene-mode-badge").textContent = scene.mode || "visual";
+      $("scene-updated").textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      $("scene-container").innerHTML = scene.parts.map(renderPart).join("")
+        + (scene.source ? `<div class="scene-source">Source: ${esc(scene.source)}</div>` : "");
+
+      // Highlight Visualisation tab when rich visual scenes arrive while user is on another tab
+      const isRich = scene.mode !== "notice" || scene.parts.some(p => (p.type || "").toLowerCase() !== "notice");
+      if (!isVizWindow && isRich && !fromReplay && !$("tab-viz").classList.contains("active")) {
+        $("viz-dot").classList.add("show");
+      }
+    }
+
+    window.selectGuideTab = async idx => {
+      uiState.guideTab = idx; uiState.guideCard = 0; uiState.pointerActive = true;
+      renderScene(uiState.scene, true);
+      try { await api("guide", { tab: idx, card: 0 }); } catch {}
+    };
+    window.selectGuideCard = async (tab, card) => {
+      uiState.guideTab = tab; uiState.guideCard = card; uiState.pointerActive = true;
+      renderScene(uiState.scene, true);
+      try { await api("guide", { tab, card }); } catch {}
+    };
+    window.quickViz = async cmd => {
+      if (cmd === "brief") {
+        try {
+          const spoken = await api("brief");
+          if ($("brief-box")) $("brief-box").innerHTML = `<strong>Today's Briefing</strong><div style="margin-top:4px;">${esc(spoken)}</div>`;
+          appendMsg("zangetsu", spoken, "briefing");
+          playCue("open");
+        } catch (e) { toast(e.message, true); }
+        return;
+      }
+      await sendAsk(cmd);
+    };
+
+    function renderTaskSteps(d) {
+      const box = $("viz-task-box");
+      if (!d || !Array.isArray(d.items) || !d.items.length) { box.style.display = "none"; return; }
+      box.style.display = "flex";
+      box.innerHTML = `<div class="muted" style="font-size:11px;text-transform:uppercase;">${esc(d.title || "Task")}</div>`
+        + d.items.map((item, i) => {
+          const cls = i < d.at ? "done" : i === d.at ? "now" : "";
+          const sym = i < d.at ? "✓" : i === d.at ? "▸" : "·";
+          return `<div class="task-step ${cls}"><span>${sym}</span><span>${esc(item)}</span></div>`;
+        }).join("");
+    }
+
     // Live clock
     function tickClock() { $("clock").textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); }
     tickClock(); setInterval(tickClock, 15000);
@@ -570,12 +1123,9 @@
       try {
         const s = await api("status");
         uiState.connected = true;
-        uiState.halted = !!s.halted;
-        $("core-dot").className = "dot " + (s.halted ? "err" : "ok");
-        $("status-line").textContent = s.halted ? "EMERGENCY STOP ACTIVE" : `Core ready · ${s.autonomy || "balanced"}`;
+        uiState.lastAutonomy = s.autonomy || "balanced";
+        applyHaltedUi(!!s.halted);
         $("ram-label").textContent = `${s.memoryMb ?? "--"} MB`;
-        $("btn-resume").style.display = s.halted ? "" : "none";
-        $("btn-stop").style.display = s.halted ? "none" : "";
         if (s.platform) {
           $("plat-badge").textContent = `${s.platform.os} · ${s.platform.session}`;
           $("secrets-badge").textContent = `secrets: ${s.platform.secretsBackend}`;
@@ -584,16 +1134,32 @@
         $("ledger-badge").textContent = s.historyIntact ? "hash chain intact" : "CHAIN BROKEN";
         $("ledger-badge").className = "badge " + (s.historyIntact ? "ok" : "err");
         renderApprovals(s.pending || []);
-        setMood(uiState.mood);
-      } catch (e) {
+      } catch {
         uiState.connected = false;
         $("core-dot").className = "dot warn";
         $("status-line").textContent = "Core offline / reconnecting…";
       }
     }
 
+    async function loadLastScene() {
+      try {
+        const r = await fetch("/api/scene", { headers: { "X-Itachi-Token": TOKEN } });
+        if (!r.ok) return;
+        const d = await r.json();
+        const sc = d.scene?.scene || d.scene;
+        if (sc) renderScene(sc, true);
+        if (d.guideAt && uiState.scene) {
+          uiState.guideTab = d.guideAt.tab ?? uiState.guideTab;
+          uiState.guideCard = d.guideAt.card ?? -1;
+          uiState.pointerActive = uiState.guideCard >= 0;
+          renderScene(uiState.scene, true);
+        }
+      } catch {}
+    }
+
     function renderApprovals(list) {
       const box = $("approvals-box");
+      if (!box) return;
       if (!list.length) { box.innerHTML = ""; return; }
       box.innerHTML = list.map(a => `
         <div class="card" style="border-color:rgba(245,184,92,.45);">
@@ -613,7 +1179,7 @@
     window.decideApproval = async (id, yes) => {
       try {
         const r = await api(yes ? "approve" : "decline", { id });
-        appendMsg("itachi", r.text || (yes ? "Approved." : "Declined."), yes ? "approval given" : "approval declined");
+        appendMsg("zangetsu", r.text || (yes ? "Approved." : "Declined."), yes ? "approval given" : "approval declined");
         playCue(yes ? "done" : "dismiss");
         refreshStatus();
       } catch (e) { toast(e.message, true); }
@@ -676,6 +1242,12 @@
         $("chk-headphones").checked = settings["voice.headphones"] === "true";
         $("voice-live-info").textContent = ai.voice === "gemini" ? "Gemini key saved" : "local fallback";
         $("sel-autonomy").value = (settings["autonomy"] || "balanced").toLowerCase();
+        $("chk-google-drafts").checked = settings["google.drafts"] === "true";
+        $("chk-sheets-sp").checked = settings["sheets.sponsorships"] === "true";
+        $("chk-mcp").checked = settings["mcp"] === "true";
+        $("mcp-badge").textContent = settings["mcp"] === "true" ? "enabled" : "off";
+        $("mcp-badge").className = "badge " + (settings["mcp"] === "true" ? "ok" : "");
+        $("inp-phone-url").value = settings["phone.url"] || "";
         uiState.muted = settings["mute"] === "true";
         $("btn-mute").textContent = uiState.muted ? "Unmute" : "Mute";
         uiState.originalEye = (settings["eye"] || "original") !== "sharingan";
@@ -704,7 +1276,7 @@
               ${p.key ? `<button onclick="clearKey('${esc(secretName(p.id))}')" class="danger">Remove</button>` : ""}
             </div>
             <div class="row">
-              <input type="text" id="model-${esc(p.id)}" placeholder="Model ID (e.g. gemini-flash-latest)" value="${esc(p.model || "")}" style="flex:1;min-width:120px;" />
+              <input type="text" id="model-${esc(p.id)}" placeholder="Model ID (e.g. gemini-3.8-flash)" value="${esc(p.model || "")}" style="flex:1;min-width:120px;" />
               <button onclick="saveModel('${esc(p.id)}')">Set model</button>
               <button onclick="testProvider('${esc(p.id)}')">Test</button>
             </div>
@@ -758,16 +1330,46 @@
 
     async function loadSystem() {
       try {
-        const [conns, usage] = await Promise.all([api("connectors"), api("usage")]);
-        $("connectors-grid").innerHTML = (conns || []).map(c => `
-          <div class="card">
-            <div class="row between">
-              <strong style="text-transform:capitalize;">${esc(c.id)}</strong>
-              <span class="badge ${c.state === "ok" || c.state === "connected" ? "ok" : c.state === "setup" ? "" : "warn"}">${esc(c.state)}</span>
-            </div>
-            <div class="muted" style="font-size:12px;">${esc(c.detail || "")}</div>
-          </div>
-        `).join("") || `<div class="empty">No connectors reported.</div>`;
+        const [conns, usage, settings] = await Promise.all([api("connectors"), api("usage"), api("settings")]);
+        uiState.settings = settings || {};
+        $("chk-google-drafts").checked = settings["google.drafts"] === "true";
+        $("chk-sheets-sp").checked = settings["sheets.sponsorships"] === "true";
+        $("chk-mcp").checked = settings["mcp"] === "true";
+        $("mcp-badge").textContent = settings["mcp"] === "true" ? "enabled" : "off";
+        $("mcp-badge").className = "badge " + (settings["mcp"] === "true" ? "ok" : "");
+        $("inp-phone-url").value = settings["phone.url"] || "";
+
+        const list = conns || [];
+        const gIds = ["gmail", "calendar", "drive", "sheets", "youtube"];
+        const gRows = list.filter(c => gIds.includes(c.id));
+        const gOk = gRows.filter(c => c.state === "connected" || c.state === "ok").length;
+        $("google-suite-badge").textContent = `${gOk}/${gRows.length || 5} connected`;
+        $("google-suite-badge").className = "badge " + (gOk > 0 ? "ok" : "");
+
+        const gh = list.find(c => c.id === "github");
+        $("github-badge").textContent = gh ? gh.state : "unconfigured";
+        $("github-badge").className = "badge " + (gh && (gh.state === "connected" || gh.state === "ok") ? "ok" : gh?.state === "broken" ? "err" : "");
+
+        const ph = list.find(c => c.id === "phone");
+        $("phone-badge").textContent = ph ? ph.state : "unpaired";
+        $("phone-badge").className = "badge " + (ph && (ph.state === "connected" || ph.state === "ok") ? "ok" : "");
+
+        $("connectors-grid").innerHTML = list.map(c => {
+          const ok = c.state === "ok" || c.state === "connected";
+          const bad = c.state === "broken";
+          const synced = c.synced ? new Date(c.synced).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+          const abs = (c.abilities || []).map(a => a.what).join("; ");
+          return `
+            <div class="card">
+              <div class="row between">
+                <strong>${esc(c.name || c.id)}</strong>
+                <span class="badge ${ok ? "ok" : bad ? "err" : c.state === "unsupported" ? "warn" : ""}">${esc(c.state)}</span>
+              </div>
+              <div class="muted" style="font-size:12px;">${esc(c.detail || "")}</div>
+              ${abs ? `<div class="muted" style="font-size:11px;">Scope: ${esc(abs)}</div>` : ""}
+              ${synced ? `<div class="mono muted" style="font-size:10px;">Synced ${esc(synced)} · ${esc(c.requestsToday || 0)} req today</div>` : ""}
+            </div>`;
+        }).join("") || `<div class="empty">No connectors reported.</div>`;
 
         const ub = $("usage-body");
         if (!usage || !usage.length) ub.innerHTML = `<tr><td colspan="5" class="empty">No external API usage recorded this month.</td></tr>`;
@@ -779,6 +1381,13 @@
     document.querySelectorAll(".tab").forEach(btn => btn.addEventListener("click", () => {
       document.querySelectorAll(".tab").forEach(b => b.classList.toggle("active", b === btn));
       document.querySelectorAll(".panel").forEach(p => p.classList.toggle("active", p.id === "tab-" + btn.dataset.tab));
+      if (btn.dataset.tab === "viz") {
+        $("viz-dot").classList.remove("show");
+        moveCoreTo("core-slot-viz");
+        loadLastScene();
+      } else {
+        moveCoreTo("core-slot-hero");
+      }
       if (btn.dataset.tab === "memory") loadMemory($("mem-search").value.trim());
       if (btn.dataset.tab === "ledger") loadLedger();
       if (btn.dataset.tab === "ai") loadSettingsAndAi();
@@ -789,18 +1398,19 @@
       if (!text.trim()) return;
       appendMsg("owner", text);
       setMood("thinking");
-      $("ask-send").disabled = true;
+      if ($("ask-send")) $("ask-send").disabled = true;
       try {
         const r = await api("ask", { text, via: "ui", speak: false });
         const meta = [r.intent, `${Math.round(r.ms || 0)} ms`, r.deep ? "deep" : "fast", r.approval ? `approval ${r.approval}` : ""].filter(Boolean).join(" · ");
-        appendMsg("itachi", r.text || "(Done.)", meta);
+        appendMsg("zangetsu", r.text || "(Done.)", meta);
+        if (r.scene) renderScene(r.scene);
         playCue(r.ok === false ? "warn" : "done");
         refreshStatus();
       } catch (e) {
         appendMsg("err", e.message);
         playCue("warn");
       } finally {
-        $("ask-send").disabled = false;
+        if ($("ask-send")) $("ask-send").disabled = false;
         setMood("idle");
       }
     }
@@ -809,6 +1419,12 @@
       e.preventDefault();
       const v = $("ask-input").value;
       $("ask-input").value = "";
+      sendAsk(v);
+    });
+    $("viz-ask-form").addEventListener("submit", e => {
+      e.preventDefault();
+      const v = $("viz-ask-input").value;
+      $("viz-ask-input").value = "";
       sendAsk(v);
     });
     document.querySelectorAll(".chip").forEach(c => c.addEventListener("click", () => sendAsk(c.dataset.cmd)));
@@ -832,31 +1448,44 @@
     $("mem-search").addEventListener("keydown", e => { if (e.key === "Enter") loadMemory($("mem-search").value.trim()); });
     $("btn-refresh-today").addEventListener("click", refreshStatus);
     $("btn-refresh-ledger").addEventListener("click", () => { refreshStatus(); loadLedger(); });
+
+    const openVizPopup = () => {
+      const w = window.open("/viz", "zangetsu-viz", "width=1040,height=680,menubar=no,toolbar=no,location=no,status=no");
+      if (!w) location.href = "/viz";
+    };
+    $("btn-pop-viz").addEventListener("click", openVizPopup);
+    $("btn-viz-pop2").addEventListener("click", openVizPopup);
+    $("btn-back-cockpit").addEventListener("click", () => { location.href = "/"; });
+    $("btn-viz-brief").addEventListener("click", () => quickViz("brief"));
+    $("btn-viz-demo").addEventListener("click", () => quickViz("explain black holes visually"));
+    $("btn-viz-status").addEventListener("click", () => quickViz("status"));
+
     $("btn-sync-connectors").addEventListener("click", async () => {
-      try { await api("connectors.sync"); toast("Connectors synced."); loadSystem(); }
+      try { toast("Syncing apps…"); await api("connectors.sync"); toast("All apps synced."); loadSystem(); }
       catch (e) { toast(e.message, true); }
     });
-    $("btn-brief").addEventListener("click", async () => {
-      try {
-        const spoken = await api("brief");
-        $("brief-box").innerHTML = `<strong>Today's Briefing</strong><div style="margin-top:4px;">${esc(spoken)}</div>`;
-        appendMsg("itachi", spoken, "briefing");
-        playCue("open");
-      } catch (e) { toast(e.message, true); }
-    });
+    $("btn-brief").addEventListener("click", () => quickViz("brief"));
     $("btn-listen").addEventListener("click", async () => {
       try { await api("listen"); playCue("listen"); } catch (e) { toast(e.message, true); }
     });
-    $("btn-stop").addEventListener("click", async () => {
-      try { await api("stop"); uiState.halted = true; playCue("dismiss"); refreshStatus(); } catch (e) { toast(e.message, true); }
-    });
-    $("btn-resume").addEventListener("click", async () => {
-      try { await api("resume"); uiState.halted = false; playCue("done"); refreshStatus(); } catch (e) { toast(e.message, true); }
-    });
+
+    // Single Halted Mode ON/OFF toggle
+    async function toggleHalted() {
+      try {
+        const res = await api("halt.toggle");
+        const nowHalted = !!res?.halted;
+        applyHaltedUi(nowHalted);
+        playCue(nowHalted ? "dismiss" : "done");
+        toast(nowHalted ? "Halted mode is ON. Press again or Shift+Ctrl+Alt+C to resume." : "Back to normal mode. ZANGETSU is ready.");
+      } catch (e) { toast(e.message, true); }
+    }
+    $("btn-halt").addEventListener("click", toggleHalted);
+    $("btn-banner-resume").addEventListener("click", toggleHalted);
+
     $("btn-mute").addEventListener("click", async () => {
       uiState.muted = !uiState.muted;
       $("btn-mute").textContent = uiState.muted ? "Unmute" : "Mute";
-      try { await api("settings.set", { key: "mute", value: uiState.muted ? "true" : "false" }); } catch (e) {}
+      try { await api("settings.set", { key: "mute", value: uiState.muted ? "true" : "false" }); } catch {}
     });
     $("btn-save-routing").addEventListener("click", async () => {
       try {
@@ -877,6 +1506,115 @@
         toast("Voice settings saved.");
       } catch (e) { toast(e.message, true); }
     });
+
+    // Easy Connect handlers
+    $("chk-google-drafts").addEventListener("change", async e => {
+      try { await api("settings.set", { key: "google.drafts", value: e.target.checked ? "true" : "false" }); toast("Draft preference saved (re-sign in to apply new scope)."); }
+      catch (err) { toast(err.message, true); }
+    });
+    $("chk-sheets-sp").addEventListener("change", async e => {
+      try { await api("settings.set", { key: "sheets.sponsorships", value: e.target.checked ? "true" : "false" }); toast("Sponsorship sheet setting saved."); loadSystem(); }
+      catch (err) { toast(err.message, true); }
+    });
+    $("btn-google-save").addEventListener("click", async () => {
+      const cid = $("inp-google-client").value.trim();
+      const sec = $("inp-google-secret").value.trim();
+      if (!cid && !sec) { toast("Paste your Google Client ID (and optional secret) first.", true); return; }
+      try {
+        if (cid) { await api("secret.set", { name: "google.client", value: cid }); $("inp-google-client").value = ""; }
+        if (sec) { await api("secret.set", { name: "google.secret", value: sec }); $("inp-google-secret").value = ""; }
+        $("google-msg").textContent = "Credentials saved locally. Now click Sign in with Google.";
+        playCue("done");
+        loadSystem();
+      } catch (e) { $("google-msg").textContent = "Error: " + e.message; toast(e.message, true); }
+    });
+    $("btn-google-signin").addEventListener("click", async () => {
+      $("google-msg").textContent = "Opening browser for Google sign-in… (waiting up to 5 min)";
+      $("btn-google-signin").disabled = true;
+      try {
+        const scopes = await api("google.signin");
+        $("google-msg").textContent = `Connected (${Array.isArray(scopes) ? scopes.length : 0} scopes granted). Syncing…`;
+        await api("connectors.sync").catch(() => {});
+        playCue("done");
+        loadSystem();
+      } catch (e) { $("google-msg").textContent = "Sign-in failed: " + e.message; toast(e.message, true); playCue("warn"); }
+      finally { $("btn-google-signin").disabled = false; }
+    });
+    $("btn-google-signout").addEventListener("click", async () => {
+      if (!confirm("Sign out of Google and revoke stored refresh token?")) return;
+      try { await api("google.signout"); $("google-msg").textContent = "Signed out."; loadSystem(); }
+      catch (e) { toast(e.message, true); }
+    });
+
+    $("btn-github-connect").addEventListener("click", async () => {
+      const tok = $("inp-github-token").value.trim();
+      if (!tok) { toast("Paste a GitHub token first.", true); return; }
+      $("github-msg").textContent = "Saving token and syncing…";
+      try {
+        await api("secret.set", { name: "github", value: tok });
+        $("inp-github-token").value = "";
+        await api("connectors.sync");
+        $("github-msg").textContent = "GitHub saved and synced.";
+        playCue("done");
+        loadSystem();
+      } catch (e) { $("github-msg").textContent = "Error: " + e.message; toast(e.message, true); }
+    });
+    $("btn-github-remove").addEventListener("click", async () => {
+      if (!confirm("Remove stored GitHub token?")) return;
+      try { await api("secret.set", { name: "github", value: "" }); $("github-msg").textContent = "Token removed."; loadSystem(); }
+      catch (e) { toast(e.message, true); }
+    });
+
+    $("chk-mcp").addEventListener("change", async e => {
+      const on = e.target.checked;
+      try {
+        await api("settings.set", { key: "mcp", value: on ? "true" : "false" });
+        $("mcp-badge").textContent = on ? "enabled" : "off";
+        $("mcp-badge").className = "badge " + (on ? "ok" : "");
+        toast(on ? "Local MCP enabled." : "Local MCP disabled.");
+      } catch (err) { toast(err.message, true); }
+    });
+
+    $("btn-phone-pair").addEventListener("click", async () => {
+      const url = $("inp-phone-url").value.trim();
+      if (!url) { toast("Enter your Cloudflare Worker https:// URL first.", true); return; }
+      try {
+        const res = await api("phone.pair", { url });
+        const out = $("phone-pair-out");
+        out.innerHTML = "";
+        out.style.display = "flex";
+        const note = document.createElement("div");
+        note.className = "note-box";
+        note.style.fontSize = "11px";
+        note.textContent = "Open the pairing link on your phone (treat it like a password). Set the two fingerprints on your Cloudflare Worker:";
+        out.appendChild(note);
+        for (const [label, copyVal, btnText] of [
+          [res.link, res.link, "Copy link"],
+          ["PC_HASH=" + res.pcHash, res.pcHash, "Copy"],
+          ["PHONE_HASH=" + res.phoneHash, res.phoneHash, "Copy"],
+        ]) {
+          const row = document.createElement("div");
+          row.className = "copy-box";
+          const code = document.createElement("code");
+          code.className = "mono";
+          code.textContent = label;
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.textContent = btnText;
+          btn.addEventListener("click", () => copyText(copyVal));
+          row.append(code, btn);
+          out.appendChild(row);
+        }
+        playCue("done");
+        loadSystem();
+      } catch (e) { toast(e.message, true); }
+    });
+    $("btn-phone-unpair").addEventListener("click", async () => {
+      if (!confirm("Unpair phone and clear its keys?")) return;
+      try { await api("phone.unpair"); $("phone-pair-out").style.display = "none"; toast("Phone unpaired."); loadSystem(); }
+      catch (e) { toast(e.message, true); }
+    });
+
     $("sel-autonomy").addEventListener("change", async e => {
       try { await api("settings.set", { key: "autonomy", value: e.target.value }); toast(`Autonomy set to ${e.target.value}.`); refreshStatus(); }
       catch (err) { toast(err.message, true); }
@@ -884,12 +1622,12 @@
     $("chk-original-eye").addEventListener("change", async e => {
       uiState.originalEye = e.target.checked;
       $("eye-label").textContent = uiState.originalEye ? "Golden Lattice" : "Sharingan";
-      try { await api("settings.set", { key: "eye", value: uiState.originalEye ? "original" : "sharingan" }); } catch (err) {}
+      try { await api("settings.set", { key: "eye", value: uiState.originalEye ? "original" : "sharingan" }); } catch {}
     });
     $("chk-reduced-motion").addEventListener("change", async e => {
       uiState.reducedMotion = e.target.checked;
       $("app").classList.toggle("no-motion", uiState.reducedMotion);
-      try { await api("settings.set", { key: "motion.reduced", value: uiState.reducedMotion ? "true" : "false" }); } catch (err) {}
+      try { await api("settings.set", { key: "motion.reduced", value: uiState.reducedMotion ? "true" : "false" }); } catch {}
     });
     $("chk-ui-sound").addEventListener("change", e => { uiState.soundEnabled = e.target.checked; });
 
@@ -901,22 +1639,45 @@
         if (d.connected) refreshStatus();
         else { $("core-dot").className = "dot warn"; $("status-line").textContent = "Core disconnected — waiting…"; }
       });
+      es.addEventListener("halted", e => {
+        try { applyHaltedUi(!!JSON.parse(e.data).halted); } catch {}
+      });
       es.addEventListener("mood", e => { try { setMood(JSON.parse(e.data).mood || "idle"); } catch {} });
       es.addEventListener("level", e => { try { uiState.level = JSON.parse(e.data).v || 0; } catch {} });
       es.addEventListener("sound", e => { try { playCue(JSON.parse(e.data).name); } catch {} });
       es.addEventListener("caption", e => {
-        try { const d = JSON.parse(e.data); if (d.text) appendMsg(d.who === "owner" ? "owner" : "itachi", d.text, "voice"); } catch {}
+        try { const d = JSON.parse(e.data); if (d.text) appendMsg(d.who === "owner" ? "owner" : "zangetsu", d.text, "voice"); } catch {}
       });
       es.addEventListener("core", e => {
         try { const d = JSON.parse(e.data); uiState.deep = d.state === "open"; setMood(uiState.deep ? "thinking" : "idle"); } catch {}
       });
+      es.addEventListener("task", e => {
+        try { renderTaskSteps(JSON.parse(e.data)); } catch {}
+      });
       es.addEventListener("clear", () => { uiState.deep = false; setMood("idle"); });
+      es.addEventListener("guide.at", e => {
+        try {
+          const d = JSON.parse(e.data);
+          uiState.guideTab = d.tab ?? uiState.guideTab;
+          uiState.guideCard = d.card ?? -1;
+          uiState.pointerActive = uiState.guideCard >= 0;
+          if (uiState.scene) renderScene(uiState.scene, true);
+        } catch {}
+      });
+      es.addEventListener("guide.rest", () => {
+        uiState.pointerActive = false;
+        if (uiState.scene) renderScene(uiState.scene, true);
+      });
       es.addEventListener("scene", e => {
         try {
-          const s = JSON.parse(e.data).scene;
-          if (s && s.kind === "notice" && Array.isArray(s.parts)) {
-            const texts = s.parts.map(p => p.text).filter(Boolean).join(" ");
-            if (texts) toast(texts);
+          const d = JSON.parse(e.data);
+          const s = d.scene || d;
+          if (s && Array.isArray(s.parts)) {
+            renderScene(s);
+            if (s.mode === "notice" && s.parts.every(p => (p.type || "").toLowerCase() === "notice")) {
+              const texts = s.parts.map(p => p.text).filter(Boolean).join(" ");
+              if (texts) toast(texts);
+            }
           }
         } catch {}
       });
@@ -924,6 +1685,7 @@
 
     refreshStatus();
     loadSettingsAndAi();
+    loadLastScene();
     connectSse();
     setInterval(refreshStatus, 10_000);
   </script>

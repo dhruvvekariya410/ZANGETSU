@@ -18,20 +18,34 @@ static class UiServer
 {
     static readonly HashSet<string> AllowedMethods = new(StringComparer.Ordinal)
     {
-        "status", "ask", "brief", "listen", "stop", "resume", "dismissed",
-        "approve", "decline", "sharingan",
+        "status", "ask", "brief", "listen", "stop", "resume", "halt.toggle", "dismissed",
+        "approve", "decline", "sharingan", "guide",
         "history", "events", "memory", "memory.correct", "memory.forget",
         "settings", "settings.set",
         "ai", "ai.models", "ai.try",
         "secret.set",
         "connectors", "connectors.sync",
+        "google.signin", "google.signout",
+        "phone.pair", "phone.unpair",
         "grants", "grants.set", "capabilities", "usage",
         "workflows", "workflows.forget",
         "chats", "chats.forget",
         "audio", "quit",
     };
 
+    static readonly Dictionary<string, string> MediaTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        [".png"] = "image/png",
+        [".jpg"] = "image/jpeg",
+        [".jpeg"] = "image/jpeg",
+        [".webp"] = "image/webp",
+        [".gif"] = "image/gif",
+    };
+
     static readonly ConcurrentDictionary<Guid, StreamWriter> SseClients = new();
+    static volatile string? LastSceneJson;
+    static volatile string? LastGuideAtJson;
+    static volatile int LastHalted = -1;
 
     public static async Task<int> Serve(string[] args)
     {
@@ -69,11 +83,19 @@ static class UiServer
                         connected = await TryConnect(pipe, 600);
                     }
                 }
-                catch (Exception e) { Console.Error.WriteLine($"Could not start ItachiCore automatically: {e.Message}"); }
+                catch (Exception e) { Console.Error.WriteLine($"Could not start ZANGETSU core automatically: {e.Message}"); }
             }
         }
 
-        pipe.Event += (name, data) => BroadcastSse(name, data.ValueKind == JsonValueKind.Undefined ? Json.Element(new { }) : data);
+        pipe.Event += (name, data) =>
+        {
+            var el = data.ValueKind == JsonValueKind.Undefined ? Json.Element(new { }) : data;
+            if (name == "scene") { LastSceneJson = el.GetRawText(); LastGuideAtJson = null; }
+            else if (name == "guide.at") LastGuideAtJson = el.GetRawText();
+            else if (name == "guide.rest") LastGuideAtJson = null;
+            else if (name == "halted" && el.Bool("halted") is { } h) LastHalted = h ? 1 : 0;
+            BroadcastSse(name, el);
+        };
         pipe.Connected += ok => BroadcastSse("core.link", Json.Element(new { connected = ok }));
         _ = Task.Run(() => pipe.Stay());
 
@@ -88,7 +110,7 @@ static class UiServer
             return 1;
         }
 
-        Console.WriteLine($"ITACHI Cockpit running at {prefix}");
+        Console.WriteLine($"ZANGETSU Cockpit running at {prefix}");
         Console.WriteLine($"Core link: {(pipe.IsConnected ? "connected" : "waiting for ItachiCore")} (pipe: {Peer.Name})");
         Console.WriteLine("Bound strictly to 127.0.0.1. Press Ctrl+C to stop.");
 
@@ -184,7 +206,7 @@ static class UiServer
             }
 
             var path = req.Url?.AbsolutePath ?? "/";
-            if (req.HttpMethod == "GET" && (path == "/" || path == "/index.html"))
+            if (req.HttpMethod == "GET" && (path == "/" || path == "/index.html" || path == "/viz" || path == "/viz/"))
             {
                 AddSecurityHeaders(res);
                 res.StatusCode = 200;
@@ -217,6 +239,32 @@ static class UiServer
                 return;
             }
 
+            if (req.HttpMethod == "GET" && path == "/api/scene")
+            {
+                if (!TokenMatches(req.Headers["X-Itachi-Token"], token))
+                {
+                    await WriteJson(res, 403, new { error = "Invalid session token." });
+                    return;
+                }
+                var sceneRaw = LastSceneJson;
+                var guideAtRaw = LastGuideAtJson;
+                var sceneObj = sceneRaw != null ? Json.Read<JsonElement>(sceneRaw) : (JsonElement?)null;
+                var guideAtObj = guideAtRaw != null ? Json.Read<JsonElement>(guideAtRaw) : (JsonElement?)null;
+                await WriteJson(res, 200, new { ok = true, scene = sceneObj, guideAt = guideAtObj });
+                return;
+            }
+
+            if (req.HttpMethod == "GET" && path == "/api/media")
+            {
+                if (!TokenMatches(req.QueryString["token"], token))
+                {
+                    await WriteJson(res, 403, new { error = "Invalid session token." });
+                    return;
+                }
+                await ServeMedia(req, res, stop);
+                return;
+            }
+
             if (req.HttpMethod == "POST" && path == "/api/call")
             {
                 if (!TokenMatches(req.Headers["X-Itachi-Token"], token))
@@ -243,11 +291,11 @@ static class UiServer
                 }
                 if (!pipe.IsConnected)
                 {
-                    await WriteJson(res, 503, new { error = "ITACHI's core isn't connected yet." });
+                    await WriteJson(res, 503, new { error = "ZANGETSU's core isn't connected yet." });
                     return;
                 }
                 var args = payload.TryGetProperty("args", out var a) ? a : Json.Element(new { });
-                var timeout = method is "ask" or "ai.try" or "ai.models" or "connectors.sync" ? 180_000 : 30_000;
+                var timeout = method == "google.signin" ? 320_000 : method is "ask" or "ai.try" or "ai.models" or "connectors.sync" ? 180_000 : 30_000;
                 try
                 {
                     var result = await pipe.Call(method, args, timeout);
@@ -269,6 +317,58 @@ static class UiServer
         }
     }
 
+    static async Task ServeMedia(HttpListenerRequest req, HttpListenerResponse res, CancellationToken stop)
+    {
+        var raw = req.QueryString["path"];
+        if (string.IsNullOrWhiteSpace(raw) || raw.Contains('\0'))
+        {
+            await WriteJson(res, 400, new { error = "Missing media path." });
+            return;
+        }
+        var mediaRoot = Path.GetFullPath(Paths.In("media")) + Path.DirectorySeparatorChar;
+        string full;
+        try { full = Path.GetFullPath(raw); }
+        catch (Exception) { await WriteJson(res, 400, new { error = "Invalid media path." }); return; }
+
+        var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (!full.StartsWith(mediaRoot, cmp))
+        {
+            await WriteJson(res, 403, new { error = "Media path outside allowed cache." });
+            return;
+        }
+        var ext = Path.GetExtension(full);
+        if (!MediaTypes.TryGetValue(ext, out var mime))
+        {
+            await WriteJson(res, 403, new { error = "Unsupported media type." });
+            return;
+        }
+        if (!File.Exists(full))
+        {
+            await WriteJson(res, 404, new { error = "Media file not found." });
+            return;
+        }
+        try
+        {
+            var resolved = File.ResolveLinkTarget(full, true)?.FullName ?? full;
+            if (!resolved.StartsWith(mediaRoot, cmp))
+            {
+                await WriteJson(res, 403, new { error = "Media symlink outside allowed cache." });
+                return;
+            }
+            var bytes = await File.ReadAllBytesAsync(resolved, stop);
+            AddSecurityHeaders(res);
+            res.StatusCode = 200;
+            res.ContentType = mime;
+            res.ContentLength64 = bytes.Length;
+            await res.OutputStream.WriteAsync(bytes, stop);
+            res.Close();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            await WriteJson(res, 404, new { error = "Media unavailable." });
+        }
+    }
+
     static async Task ServeSse(HttpListenerResponse res, PipeClient pipe, CancellationToken stop)
     {
         AddSecurityHeaders(res);
@@ -281,6 +381,9 @@ static class UiServer
         try
         {
             await writer.WriteAsync($"event: core.link\ndata: {Json.Write(new { connected = pipe.IsConnected })}\n\n");
+            if (LastHalted is >= 0) await writer.WriteAsync($"event: halted\ndata: {Json.Write(new { halted = LastHalted == 1 })}\n\n");
+            if (LastSceneJson is { } sc) await writer.WriteAsync($"event: scene\ndata: {sc}\n\n");
+            if (LastGuideAtJson is { } ga) await writer.WriteAsync($"event: guide.at\ndata: {ga}\n\n");
             while (!stop.IsCancellationRequested)
             {
                 await Task.Delay(15_000, stop);

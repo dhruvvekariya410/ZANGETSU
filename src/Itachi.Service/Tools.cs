@@ -25,7 +25,7 @@ public static class Tools
 
     /// <summary>What another assistant on this PC may use, once the owner turned that on. No input, no pages, no mail.</summary>
     static readonly HashSet<string> ForAgents = ["plan_read", "task_add", "task_set", "memory_search", "memory_save", "chat_search", "chat_read", "calendar_read"];
-    public static List<Tool> Agents(Kernel k) => !k.Settings.Flag("mcp") ? throw new InvalidOperationException("Access for other assistants is off. The owner can turn on “mcp” in ITACHI's settings.") : [.. For(k, k.Assistant, "another assistant", "en", new Run(), (_, s) => k.Show(s), _ => { }).Where(t => ForAgents.Contains(t.Name))];
+    public static List<Tool> Agents(Kernel k) => !k.Settings.Flag("mcp") ? throw new InvalidOperationException("Access for other assistants is off. The owner can turn on “mcp” in ZANGETSU's settings.") : [.. For(k, k.Assistant, "another assistant", "en", new Run(), (_, s) => k.Show(s), _ => { }).Where(t => ForAgents.Contains(t.Name))];
 
     public static List<Tool> For(Kernel k, Assistant a, string trigger, string lang, Run run, Action<string, Scene> asked, Action<Scene> show)
     {
@@ -82,10 +82,10 @@ public static class Tools
                 string w = Need(e, "about"), y = Need(e, "key"), v = Need(e, "value"); if (System.Text.RegularExpressions.Regex.IsMatch(y + " " + v, @"password|passcode|otp|\bcvv\b|api.?key|secret|\b\d{12,19}\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) return Task.FromResult("I don't store secrets.");
                 return Act("memory.write", new { w, y, v }, $"Remember {w}: {y}", _ => { var x = k.Memory.Find(w) ?? k.Memory.Entity("topic", w); var (_, conflict) = k.Memory.Learn(x.Id, y, v, run.Tainted ? Certainty.Assumed : Certainty.Proposed, run.Tainted ? .4 : .75, run.Tainted ? Origin.External : Origin.Model, run.Tainted ? "something I read" : "our conversation"); return Task.FromResult(new Outcome(true, conflict != null ? $"That contradicts what I had: {conflict.Current.Value}. I kept the confirmed one; ask which is right." : "Saved.", true)); }, c);
             }),
-            new("explain", "Opens ITACHI's own explainer window on a topic, with pictures, facts and tabs, and starts a spoken tour of it. Use whenever they ask for something in visual style, visually, with pictures, or to be shown and explained a topic.", Obj(new { topic = S("the topic alone, in English, e.g. 'RTX 5060' or 'Taj Mahal'") }, "topic"), async (e, c) =>
+            new("explain", "Opens ZANGETSU's own explainer window on a topic, with pictures, facts and tabs, and starts a spoken tour of it. Use whenever they ask for something in visual style, visually, with pictures, or to be shown and explained a topic.", Obj(new { topic = S("the topic alone, in English, e.g. 'RTX 5060' or 'Taj Mahal'") }, "topic"), async (e, c) =>
             {
                 var g = await k.Explainer.Show(Need(e, "topic"), c); if (g == null) return "NOT DONE. The encyclopedia has nothing on that. Tell them so, and offer to search the web for it."; run.Seen(k.Explainer.Url); run.Verified++; if (k.Voice != null) _ = k.Voice.Tour((0, -1), lang);
-                return $"The window is open on {g.Title}{(g.Line != null ? $" ({g.Line})" : "")} with the tabs {string.Join(", ", g.Tabs.Select(t => t.Name))}. ITACHI's system now gives you its points one at a time. Say only a few words, such as \"Here it is\", and nothing about the content yet.";
+                return $"The window is open on {g.Title}{(g.Line != null ? $" ({g.Line})" : "")} with the tabs {string.Join(", ", g.Tabs.Select(t => t.Name))}. ZANGETSU's system now gives you its points one at a time. Say only a few words, such as \"Here it is\", and nothing about the content yet.";
             }),
             new("guide", "Moves the spoken tour of the open explainer window: to the next tab, to a tab by name, on from where it paused, or stops it.", Obj(new { @do = new { type = "string", @enum = new[] { "next_tab", "previous_tab", "tab", "continue", "stop" } }, name = S("the tab's name, for tab") }, "do"), (e, c) =>
             {

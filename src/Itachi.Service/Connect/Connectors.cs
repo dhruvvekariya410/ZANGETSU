@@ -85,8 +85,8 @@ public sealed class Connectors : IDisposable
             var r = k.Db.Query("SELECT * FROM connectors WHERE id=$Id", new { x.Id }, r => (State: r.Str("state"), Detail: r.Str("detail"), Synced: r.TimeN("synced"))).FirstOrDefault();
             return (object)new { x.Id, x.Name, state = r.State, detail = r.Detail, synced = r.Synced, abilities = x.Abilities.Select(a => new { what = a.What, permission = a.Permission }), requestsToday = k.Usage.Requests(x.Id), nextSync = _due.TryGetValue(x.Id, out var d) ? d.Next : (DateTimeOffset?)null };
         }),
-        new { id = "vidiq", name = "vidIQ", state = "unsupported", detail = "Not built. ITACHI has no vidIQ sign-in, so keyword scores and outliers from vidIQ are not available.", synced = (DateTimeOffset?)null, abilities = Array.Empty<object>() },
-        new { id = "youtube-studio", name = "YouTube Studio", state = "limited", detail = "ITACHI reads public counts through the YouTube connection. Revenue and click-through are not read.", synced = (DateTimeOffset?)null, abilities = Array.Empty<object>() },
+        new { id = "vidiq", name = "vidIQ", state = "unsupported", detail = "Not built. ZANGETSU has no vidIQ sign-in, so keyword scores and outliers from vidIQ are not available.", synced = (DateTimeOffset?)null, abilities = Array.Empty<object>() },
+        new { id = "youtube-studio", name = "YouTube Studio", state = "limited", detail = "ZANGETSU reads public counts through the YouTube connection. Revenue and click-through are not read.", synced = (DateTimeOffset?)null, abilities = Array.Empty<object>() },
     ];
     public T Get<T>() where T : Connector => All.OfType<T>().First();
     public void Dispose() => _one.Dispose();

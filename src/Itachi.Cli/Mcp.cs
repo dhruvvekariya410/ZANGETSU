@@ -28,7 +28,7 @@ static class Mcp
                     default: error = new { code = -32601, message = "Unknown method." }; break;
                 }
             }
-            catch (Exception e) when (e is TimeoutException or IOException) { error = new { code = -32000, message = "ITACHI isn't running." }; }
+            catch (Exception e) when (e is TimeoutException or IOException) { error = new { code = -32000, message = "ZANGETSU isn't running." }; }
             catch (Exception e) when (e is InvalidOperationException or KeyNotFoundException) { error = new { code = -32000, message = e.Message }; }
             await o.WriteLineAsync(error != null ? Json.Write(new { jsonrpc = "2.0", id, error }) : Json.Write(new { jsonrpc = "2.0", id, result }));
         }
