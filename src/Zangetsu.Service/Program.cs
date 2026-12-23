@@ -77,6 +77,26 @@ public sealed class Host : IDisposable
         k.On("workflows", _ => Task.FromResult<object?>(k.Workflows.All())); k.On("workflows.forget", a => Task.FromResult<object?>(new { ok = k.Workflows.Forget(a.Str("name")!) }));
         k.On("phone.pair", a => Task.FromResult<object?>(k.Connectors.Get<Phone>().Pair(a.Str("url") ?? ""))); k.On("phone.unpair", async _ => { await k.Connectors.Get<Phone>().Unpair(_stop.Token); return new { ok = true }; });
         k.On("cut.silence", async a => { var f = a.Str("file")!; return await k.Guardian.Run(new("media.process", new { file = f }, Origin.Owner, "command", "Remove silence"), $"Remove silence from a copy of {Path.GetFileName(f)}", c => Media.CutSilence(f, pause: a.Num("pause") ?? .7, c: c)); });
+        k.On("screen.info", _ =>
+        {
+#if WINDOWS
+            return Task.FromResult<object?>(new { session = "win32", canTrackWindows = true, canCaptureBackground = true, screenshotTool = "dxgi/gdi", hasTesseract = false, note = "Windows desktop awareness is active.", watching = k.Settings.Flag("screen.watch"), last = _lastScreen });
+#else
+            var el = Json.Element(Ocr.ScreenInfo());
+            return Task.FromResult<object?>(new
+            {
+                session = el.Str("session"),
+                canTrackWindows = el.Bool("canTrackWindows") == true,
+                canCaptureBackground = el.Bool("canCaptureBackground") == true,
+                screenshotTool = el.Str("screenshotTool"),
+                hasTesseract = el.Bool("hasTesseract") == true,
+                note = el.Str("note"),
+                watching = k.Settings.Flag("screen.watch"),
+                last = _lastScreen,
+            });
+#endif
+        });
+        k.On("screen.ocr", async _ => await CaptureScreenText(_stop.Token));
     }
 
     static void OpenUrl(string url)
@@ -132,8 +152,44 @@ public sealed class Host : IDisposable
         var p = k.Plan(); var b = k.Briefer.Start(p, k.Issues(p), null, null); k.Show(b.Scene); k.Attention.Said(today); if (k.Voice != null) _ = k.Voice.Say(b.Spoken, "en");
     }
 
-    public void Emergency(string how) { k.Guardian.EmergencyStop(how); k.Assistant.Interrupt(); k.Pipe.Broadcast("halted", new { halted = true }); k.Pipe.Broadcast("clear"); k.Pipe.Broadcast("pointer.clear", new { now = true }); k.Pipe.Broadcast("sound", new { name = "dismiss" }); k.Show(new("notice", [new Notice("Halted mode is ON. Press the same shortcut or say “resume” to return to normal.", "warn")], null, 12)); }
-    public void ResumeNow(string how) { k.Guardian.Resume(Origin.Owner); k.Pipe.Broadcast("halted", new { halted = false }); k.Pipe.Broadcast("sound", new { name = "done" }); k.Show(new("notice", [new Notice("Back to normal mode. ZANGETSU is ready.", "good")], null, 6)); }
+    object? _lastScreen;
+    public void Emergency(string how) { k.Guardian.EmergencyStop(how); k.Assistant.Interrupt(); _lastScreen = null; k.Pipe.Broadcast("halted", new { halted = true, mode = "bankai" }); k.Pipe.Broadcast("clear"); k.Pipe.Broadcast("pointer.clear", new { now = true }); k.Pipe.Broadcast("sound", new { name = "dismiss" }); k.Show(new("notice", [new Notice("BANKAI activated — Halted mode is ON. Press Shift+Ctrl+Alt+C or click the mode switch to return to SHIKAI.", "warn")], null, 12)); }
+    public void ResumeNow(string how) { k.Guardian.Resume(Origin.Owner); k.Pipe.Broadcast("halted", new { halted = false, mode = "shikai" }); k.Pipe.Broadcast("sound", new { name = "done" }); k.Show(new("notice", [new Notice("SHIKAI active — ZANGETSU is ready.", "good")], null, 6)); }
+
+    async Task<object> CaptureScreenText(CancellationToken c)
+    {
+        if (k.Guardian.Halted) return new { ok = false, note = "BANKAI (halted mode) is ON. Switch to SHIKAI before reading the screen." };
+        if (k.Attention.Mode(k.Presence).Mode is Quiet.Privacy) return new { ok = false, note = "Privacy mode is active." };
+        var front = Desk.Front();
+        var tmp = Path.Combine(Path.GetTempPath(), $"zangetsu-snap-{Guid.NewGuid():n}.png");
+        try
+        {
+            await Ocr.Save(tmp);
+            var text = "";
+#if !WINDOWS
+            text = await Ocr.ReadFile(tmp, c);
+#else
+            var words = await Ocr.Read(front?.Handle ?? 0);
+            text = string.Join(' ', words.Select(w => w.Text));
+#endif
+            var snippet = text.Length > 1200 ? text[..1200] + "…" : text;
+            _lastScreen = new { app = front?.App ?? "", title = front?.Title ?? "", at = k.Clock.Now, snippet };
+            k.Events.Publish("screen.read", new { app = front?.App ?? "", title = front?.Title ?? "", chars = text.Length }, Origin.Owner, "screen");
+            return new
+            {
+                ok = true,
+                app = front?.App ?? "",
+                title = front?.Title ?? "",
+                text = snippet,
+                note = snippet.Length > 0 ? "Captured locally and deleted immediately." : "Snapshot succeeded, but no readable text found (install tesseract-ocr for local OCR).",
+            };
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            return new { ok = false, app = front?.App ?? "", title = front?.Title ?? "", text = "", note = e.Message };
+        }
+        finally { try { if (File.Exists(tmp)) File.Delete(tmp); } catch (IOException) { } }
+    }
 
     public async Task Run(CancellationToken outside = default)
     {
@@ -151,6 +207,8 @@ public sealed class Host : IDisposable
     {
         var now = k.Clock.Now; if (now - _wordsAt > TimeSpan.FromMinutes(5)) { _words = k.ProjectWords(); _wordsAt = now; }
         var p = k.Presence = k.Eyes.Look(_words, now); var mode = k.Attention.Mode(p).Mode; if (p.IdleSeconds > 600) _left = now;
+        if (k.Settings.Flag("screen.watch") && !k.Guardian.Halted && mode is not (Quiet.Recording or Quiet.Privacy) && p.Activity.Window is { } win && (win.App.Length > 0 || win.Title.Length > 0))
+            _lastScreen = new { app = win.App, title = win.Title, at = now, kind = p.Activity.Kind.ToString().ToLowerInvariant() };
         var heavy = mode is Quiet.Gaming or Quiet.Recording ? k.Attention.Mode(p).Why ?? "you asked for quiet" : p.RenderingNow && k.Settings.Flag("yield.render") ? "a render is running" : null;
         if (heavy != k.Local.Suspended) { k.Local.Suspend(heavy); k.Events.Publish("model.yielded", new { on = heavy != null, why = heavy }); }
         var hide = mode is Quiet.Recording or Quiet.Privacy; if (hide != _hidden) { _hidden = hide; k.Pipe.Broadcast("hide", new { on = hide }); }

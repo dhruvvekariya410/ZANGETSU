@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds ZANGETSU (if missing), reopens the existing tab if already running,
-# or starts the live local Cockpit UI on http://127.0.0.1:3737/.
+# Launches ZANGETSU as a standalone desktop app window (Chrome/Chromium/Brave --app mode)
+# with fallback to xdg-open. Reuses the already-running local bridge on port 3737.
 set -e
 cd "$(dirname "$0")"
 
@@ -11,17 +11,32 @@ if [ -d "$HOME/.dotnet" ]; then
 fi
 
 PORT=3737
+PASS_ARGS=()
 for arg in "$@"; do
   case "$arg" in
-    port=*) PORT="${arg#port=}" ;;
+    port=*) PORT="${arg#port=}"; PASS_ARGS+=("$arg") ;;
+    --app|--no-app) ;;
+    *) PASS_ARGS+=("$arg") ;;
   esac
 done
 URL="http://127.0.0.1:${PORT}/"
 
-# If already listening on the port, just open the browser tab instead of failing.
+open_app_window() {
+  for bin in google-chrome chromium chromium-browser brave-browser microsoft-edge; do
+    if command -v "$bin" >/dev/null 2>&1; then
+      nohup "$bin" --app="$URL" --window-size=1260,790 --class=Zangetsu >/dev/null 2>&1 </dev/null &
+      return 0
+    fi
+  done
+  if command -v xdg-open >/dev/null 2>&1; then
+    nohup xdg-open "$URL" >/dev/null 2>&1 </dev/null &
+  fi
+}
+
+# If already listening on the port, just open the app window instead of failing.
 if (exec 3<>"/dev/tcp/127.0.0.1/${PORT}") 2>/dev/null; then
   exec 3>&-
-  command -v xdg-open >/dev/null 2>&1 && xdg-open "$URL" >/dev/null 2>&1 &
+  open_app_window
   exit 0
 fi
 
@@ -29,8 +44,13 @@ if [ ! -x dist/app/zangetsu-cli ] || [ ! -x dist/app/ZangetsuCore ]; then
   ./run.sh --build-only >>/tmp/zangetsu-ui.log 2>&1
 fi
 
-if [ -t 1 ]; then
-  exec ./dist/app/zangetsu-cli ui --open "$@"
-else
-  nohup ./dist/app/zangetsu-cli ui --open "$@" >>/tmp/zangetsu-ui.log 2>&1 </dev/null &
-fi
+# Start bridge without letting zangetsu-cli launch a plain browser tab, then open --app window.
+nohup ./dist/app/zangetsu-cli ui "${PASS_ARGS[@]}" >>/tmp/zangetsu-ui.log 2>&1 </dev/null &
+for _ in $(seq 1 40); do
+  if (exec 3<>"/dev/tcp/127.0.0.1/${PORT}") 2>/dev/null; then
+    exec 3>&-
+    break
+  fi
+  sleep 0.2
+done
+open_app_window

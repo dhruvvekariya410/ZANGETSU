@@ -11,15 +11,15 @@ using Zangetsu.Core.Wire;
 // zangetsu-cli mcp                              serve other assistants on this PC (off until “mcp” is turned on)
 // zangetsu-cli <method> name=value …            any other request the core understands
 Console.OutputEncoding = Encoding.UTF8;
-if (args.Length == 0) { Console.WriteLine("ZANGETSU CLI: zangetsu-cli ui [--open] [port=3737] | ask \"…\" | status | history | approve id=… | settings | settings.set key=… value=… | key gemini|google.client|google.secret|github | import-key gemini GOOGLE_API_KEY | stop (toggle halted) | emergency-stop | resume | quit"); return 0; }
+if (args.Length == 0) { Console.WriteLine("ZANGETSU CLI: zangetsu-cli ui [--open] [port=3737] | ask \"…\" | status | history | approve id=… | settings | settings.set key=… value=… | key gemini|google.client|google.secret|github | import-key gemini GOOGLE_API_KEY | stop (toggle SHIKAI/BANKAI) | emergency-stop (BANKAI) | resume (SHIKAI) | quit"); return 0; }
 if (args[0] == "mcp") return await Mcp.Serve();
 if (args[0] == "ui") return await UiServer.Serve(args.Skip(1).ToArray());
 using var c = new PipeClient(); try { await c.Connect(4000); } catch (Exception e) when (e is TimeoutException or IOException) { Console.Error.WriteLine("ZANGETSU isn't running."); return 2; }
 try
 {
-    if (args[0] is "stop" or "halt-toggle" or "toggle") { var r = await c.Call("halt.toggle", new { }); Console.WriteLine(r.Bool("halted") == true ? "Halted mode: ON (press the same shortcut or run 'stop' again to resume)." : "Halted mode: OFF (back to normal mode)."); return 0; }
-    if (args[0] == "emergency-stop") { await c.Call("stop", new { }); Console.WriteLine("Emergency stop activated (Halted mode: ON)."); return 0; }
-    if (args[0] == "resume") { await c.Call("resume", new { }); Console.WriteLine("Halted mode: OFF (normal mode)."); return 0; }
+    if (args[0] is "stop" or "halt-toggle" or "toggle") { var r = await c.Call("halt.toggle", new { }); Console.WriteLine(r.Bool("halted") == true ? "BANKAI mode: ON (halted). Press the same shortcut or run 'stop' again to return to SHIKAI." : "SHIKAI mode: ON (active normal mode)."); return 0; }
+    if (args[0] == "emergency-stop") { await c.Call("stop", new { }); Console.WriteLine("BANKAI mode activated (halted)."); return 0; }
+    if (args[0] == "resume") { await c.Call("resume", new { }); Console.WriteLine("SHIKAI mode active (normal mode)."); return 0; }
     if (args[0] == "ask") { var r = await c.Call("ask", new { text = string.Join(' ', args.Skip(1)), via = "cli" }, 600_000); Console.WriteLine(r.Str("text")); Console.Error.WriteLine($"[{r.Str("intent")}, {r.Num("ms"):0} ms{(r.Bool("deep") == true ? ", deep" : "")}{(r.Str("approval") is { } a ? ", approval " + a : "")}]"); return 0; }
     if (args[0] == "key" && args.Length > 1) { Console.Error.Write("Paste the value (it won't be shown): "); var s = new StringBuilder(); if (Console.IsInputRedirected) s.Append(Console.In.ReadLine()); else while (Console.ReadKey(true) is { Key: not ConsoleKey.Enter } x) { if (x.Key == ConsoleKey.Backspace) { if (s.Length > 0) s.Length--; } else s.Append(x.KeyChar); } await c.Call("secret.set", new { name = args[1], value = s.ToString() }); Console.WriteLine("\nSaved, protected for this OS account."); return 0; }
     if (args[0] == "import-key" && args.Length > 2) { await c.Call("secret.import", new { name = args[1], variable = args[2] }); Console.WriteLine("Saved, protected for this OS account."); return 0; }

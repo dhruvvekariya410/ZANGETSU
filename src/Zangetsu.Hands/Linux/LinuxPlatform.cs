@@ -261,9 +261,36 @@ public static class Ocr
 
     public static Task Save(string path)
     {
-        if (PlatformInfo.HasTool("gnome-screenshot") && PlatformInfo.Run("gnome-screenshot", ["-f", path]).Code == 0) return Task.CompletedTask;
-        if (PlatformInfo.IsX11 && PlatformInfo.HasTool("import") && PlatformInfo.Run("import", ["-window", "root", path]).Code == 0) return Task.CompletedTask;
-        throw new InvalidOperationException("No screenshot tool (gnome-screenshot/import) is available in this session.");
+        if (PlatformInfo.HasTool("gnome-screenshot") && PlatformInfo.Run("gnome-screenshot", ["-f", path], 8000).Code == 0) return Task.CompletedTask;
+        if (PlatformInfo.IsWayland && PlatformInfo.HasTool("grim") && PlatformInfo.Run("grim", [path], 8000).Code == 0) return Task.CompletedTask;
+        if (PlatformInfo.IsX11 && PlatformInfo.HasTool("scrot") && PlatformInfo.Run("scrot", [path], 8000).Code == 0) return Task.CompletedTask;
+        if (PlatformInfo.IsX11 && PlatformInfo.HasTool("import") && PlatformInfo.Run("import", ["-window", "root", path], 8000).Code == 0) return Task.CompletedTask;
+        throw new InvalidOperationException("No screenshot tool (gnome-screenshot/grim/scrot/import) is available in this session.");
+    }
+
+    public static Task<string> ReadFile(string path, CancellationToken c = default)
+    {
+        if (!PlatformInfo.HasTool("tesseract")) return Task.FromResult("");
+        var (code, text, _) = PlatformInfo.Run("tesseract", [path, "stdout"], 12000);
+        return Task.FromResult(code == 0 ? text : "");
+    }
+
+    public static object ScreenInfo()
+    {
+        var shotTool = PlatformInfo.HasTool("gnome-screenshot") ? "gnome-screenshot"
+            : PlatformInfo.IsWayland && PlatformInfo.HasTool("grim") ? "grim"
+            : PlatformInfo.IsX11 && PlatformInfo.HasTool("scrot") ? "scrot"
+            : PlatformInfo.IsX11 && PlatformInfo.HasTool("import") ? "import"
+            : null;
+        var hasOcr = PlatformInfo.HasTool("tesseract");
+        var canTrackWindows = PlatformInfo.IsX11 && (PlatformInfo.HasTool("wmctrl") || PlatformInfo.HasTool("xdotool"));
+        var canCaptureBackground = PlatformInfo.IsX11 && shotTool != null;
+        var note = PlatformInfo.IsX11
+            ? (canCaptureBackground ? "X11 session detected: ZANGETSU can read active windows and capture snapshots locally even when minimized." : "X11 session detected: active windows work; install scrot or gnome-screenshot for local screen snapshots.")
+            : PlatformInfo.IsWayland
+                ? "GNOME Wayland blocks silent background screen capture while minimized. For full minimized awareness, choose 'Zorin Desktop on Xorg' at login. Manual Snap & Read uses the OS screenshot tool where permitted."
+                : "Headless session detected (no desktop display attached).";
+        return new { session = PlatformInfo.Session, canTrackWindows, canCaptureBackground, screenshotTool = shotTool, hasTesseract = hasOcr, note };
     }
 
     public static Task<List<Word>> Read(nint window) => Task.FromResult<List<Word>>([]);

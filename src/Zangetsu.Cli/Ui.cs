@@ -30,6 +30,7 @@ static class UiServer
         "grants", "grants.set", "capabilities", "usage",
         "workflows", "workflows.forget",
         "chats", "chats.forget",
+        "screen.info", "screen.ocr",
         "audio", "quit",
     };
 
@@ -40,6 +41,12 @@ static class UiServer
         [".jpeg"] = "image/jpeg",
         [".webp"] = "image/webp",
         [".gif"] = "image/gif",
+    };
+
+    static readonly Dictionary<string, string[]> SoundCandidates = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["shikai"] = ["zangetsu.mp3", "shikai.mp3", "zangetsu.wav", "shikai.wav"],
+        ["bankai"] = ["ichigo-bankai.mp3", "bankai.mp3", "ichigo-bankai.wav", "bankai.wav"],
     };
 
     static readonly ConcurrentDictionary<Guid, StreamWriter> SseClients = new();
@@ -190,7 +197,7 @@ static class UiServer
         res.Headers["X-Frame-Options"] = "DENY";
         res.Headers["Referrer-Policy"] = "no-referrer";
         res.Headers["Cache-Control"] = "no-store";
-        res.Headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; frame-ancestors 'none'";
+        res.Headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; frame-ancestors 'none'";
     }
 
     static async Task Handle(HttpListenerContext ctx, int port, string token, byte[] htmlBytes, PipeClient pipe, CancellationToken stop)
@@ -206,6 +213,25 @@ static class UiServer
             }
 
             var path = req.Url?.AbsolutePath ?? "/";
+            if (req.HttpMethod == "GET" && (path == "/favicon.ico" || path == "/favicon.png"))
+            {
+                var iconPath = FindAppIcon();
+                if (iconPath != null)
+                {
+                    var ib = await File.ReadAllBytesAsync(iconPath, stop);
+                    AddSecurityHeaders(res);
+                    res.StatusCode = 200;
+                    res.ContentType = "image/png";
+                    res.ContentLength64 = ib.Length;
+                    await res.OutputStream.WriteAsync(ib, stop);
+                }
+                else
+                {
+                    res.StatusCode = 204;
+                }
+                res.Close();
+                return;
+            }
             if (req.HttpMethod == "GET" && (path == "/" || path == "/index.html" || path == "/viz" || path == "/viz/"))
             {
                 AddSecurityHeaders(res);
@@ -262,6 +288,46 @@ static class UiServer
                     return;
                 }
                 await ServeMedia(req, res, stop);
+                return;
+            }
+
+            if (req.HttpMethod == "GET" && path == "/api/sound/status")
+            {
+                if (!TokenMatches(req.Headers["X-Zangetsu-Token"], token))
+                {
+                    await WriteJson(res, 403, new { error = "Invalid session token." });
+                    return;
+                }
+                var dir = Paths.In("sounds");
+                await WriteJson(res, 200, new
+                {
+                    ok = true,
+                    shikai = FindSoundFile("shikai") != null,
+                    bankai = FindSoundFile("bankai") != null,
+                    dir,
+                });
+                return;
+            }
+
+            if (req.HttpMethod == "GET" && path == "/api/sound")
+            {
+                if (!TokenMatches(req.QueryString["token"], token))
+                {
+                    await WriteJson(res, 403, new { error = "Invalid session token." });
+                    return;
+                }
+                await ServeSound(req, res, stop);
+                return;
+            }
+
+            if (req.HttpMethod == "POST" && path == "/api/sound")
+            {
+                if (!TokenMatches(req.Headers["X-Zangetsu-Token"], token))
+                {
+                    await WriteJson(res, 403, new { error = "Invalid session token." });
+                    return;
+                }
+                await SaveSound(req, res, stop);
                 return;
             }
 
@@ -367,6 +433,112 @@ static class UiServer
         {
             await WriteJson(res, 404, new { error = "Media unavailable." });
         }
+    }
+
+    static string? FindAppIcon()
+    {
+        for (var d = new DirectoryInfo(AppContext.BaseDirectory); d != null; d = d.Parent)
+        {
+            var p = Path.Combine(d.FullName, "assets", "zangetsu.png");
+            if (File.Exists(p)) return p;
+        }
+        return null;
+    }
+
+    static string? FindSoundFile(string slot)
+    {
+        if (!SoundCandidates.TryGetValue(slot, out var names)) return null;
+        var dir = Path.GetFullPath(Paths.In("sounds"));
+        foreach (var name in names)
+        {
+            var full = Path.Combine(dir, name);
+            if (File.Exists(full)) return full;
+        }
+        return null;
+    }
+
+    static async Task ServeSound(HttpListenerRequest req, HttpListenerResponse res, CancellationToken stop)
+    {
+        var slot = req.QueryString["name"] ?? "";
+        var file = FindSoundFile(slot);
+        if (file == null)
+        {
+            await WriteJson(res, 404, new { error = "Sound clip not installed." });
+            return;
+        }
+        try
+        {
+            var bytes = await File.ReadAllBytesAsync(file, stop);
+            AddSecurityHeaders(res);
+            res.StatusCode = 200;
+            res.ContentType = Path.GetExtension(file).Equals(".wav", StringComparison.OrdinalIgnoreCase) ? "audio/wav" : "audio/mpeg";
+            res.ContentLength64 = bytes.Length;
+            await res.OutputStream.WriteAsync(bytes, stop);
+            res.Close();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            await WriteJson(res, 404, new { error = "Sound clip unavailable." });
+        }
+    }
+
+    static bool LooksLikeAudio(byte[] b, out string ext)
+    {
+        ext = "";
+        if (b.Length < 12) return false;
+        if (b[0] == (byte)'R' && b[1] == (byte)'I' && b[2] == (byte)'F' && b[3] == (byte)'F'
+            && b[8] == (byte)'W' && b[9] == (byte)'A' && b[10] == (byte)'V' && b[11] == (byte)'E')
+        { ext = ".wav"; return true; }
+        if ((b[0] == (byte)'I' && b[1] == (byte)'D' && b[2] == (byte)'3')
+            || (b[0] == 0xFF && (b[1] & 0xE0) == 0xE0))
+        { ext = ".mp3"; return true; }
+        return false;
+    }
+
+    static async Task SaveSound(HttpListenerRequest req, HttpListenerResponse res, CancellationToken stop)
+    {
+        var slot = (req.QueryString["name"] ?? "").Trim().ToLowerInvariant();
+        if (slot is not ("shikai" or "bankai"))
+        {
+            await WriteJson(res, 400, new { error = "Use name=shikai or name=bankai." });
+            return;
+        }
+        const int maxBytes = 3 * 1024 * 1024;
+        if (req.ContentLength64 > maxBytes)
+        {
+            await WriteJson(res, 413, new { error = "Sound clip must be under 3 MB." });
+            return;
+        }
+        using var ms = new MemoryStream();
+        var buf = new byte[16_384];
+        int read;
+        while ((read = await req.InputStream.ReadAsync(buf, stop)) > 0)
+        {
+            if (ms.Length + read > maxBytes)
+            {
+                await WriteJson(res, 413, new { error = "Sound clip must be under 3 MB." });
+                return;
+            }
+            ms.Write(buf, 0, read);
+        }
+        var data = ms.ToArray();
+        if (!LooksLikeAudio(data, out var ext))
+        {
+            await WriteJson(res, 400, new { error = "Only valid MP3 or WAV audio files are accepted." });
+            return;
+        }
+        var dir = Path.GetFullPath(Paths.In("sounds"));
+        Directory.CreateDirectory(dir);
+        // Remove previous clip variants for this slot so the newly uploaded clip wins.
+        foreach (var old in SoundCandidates[slot])
+        {
+            var p = Path.Combine(dir, old);
+            if (File.Exists(p)) File.Delete(p);
+        }
+        var targetName = (slot == "shikai" ? "zangetsu" : "ichigo-bankai") + ext;
+        var targetPath = Path.Combine(dir, targetName);
+        await File.WriteAllBytesAsync(targetPath, data, stop);
+        await WriteJson(res, 200, new { ok = true, slot, file = targetName, bytes = data.Length });
     }
 
     static async Task ServeSse(HttpListenerResponse res, PipeClient pipe, CancellationToken stop)
