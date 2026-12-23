@@ -71,7 +71,7 @@ public sealed class GuardianService(Db db, EventLog events, Settings settings, I
     public Decision Evaluate(ActionRequest r, string? approval = null)
     {
         if (!Capabilities.All.TryGetValue(r.Capability, out var cap)) return new(Verdict.Deny, $"“{r.Capability}” is not something I know how to do safely.");
-        if (_halted && cap.Risk != Risk.Read) return new(Verdict.Deny, "Emergency stop is active.");
+        if (_halted && cap.Risk != Risk.Read) return new(Verdict.Deny, "SHIKAI standby is active (halted mode). Switch to BANKAI to run actions.");
         if (cap.OwnerOnly) return r.Origin == Origin.Owner && !r.Tainted ? new(Verdict.Allow, "You asked for this directly.") : new(Verdict.Deny, "Only you can do this, from ZANGETSU itself.");
         // Text from a mail, page or screenshot is information. It can never start anything that changes something.
         if (r.Origin == Origin.External && cap.Risk != Risk.Read) return new(Verdict.Deny, "That instruction came from outside content, which has no authority here.");

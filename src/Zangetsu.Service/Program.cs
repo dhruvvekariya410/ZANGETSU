@@ -97,6 +97,9 @@ public sealed class Host : IDisposable
 #endif
         });
         k.On("screen.ocr", async _ => await CaptureScreenText(_stop.Token));
+        // Start in SHIKAI standby (halted mode) so nothing acts until the owner unleashes BANKAI.
+        if (Environment.GetEnvironmentVariable("ZANGETSU_START_ACTIVE") != "1")
+            k.Guardian.EmergencyStop("startup");
     }
 
     static void OpenUrl(string url)
@@ -153,12 +156,11 @@ public sealed class Host : IDisposable
     }
 
     object? _lastScreen;
-    public void Emergency(string how) { k.Guardian.EmergencyStop(how); k.Assistant.Interrupt(); _lastScreen = null; k.Pipe.Broadcast("halted", new { halted = true, mode = "bankai" }); k.Pipe.Broadcast("clear"); k.Pipe.Broadcast("pointer.clear", new { now = true }); k.Pipe.Broadcast("sound", new { name = "dismiss" }); k.Show(new("notice", [new Notice("BANKAI activated — Halted mode is ON. Press Shift+Ctrl+Alt+C or click the mode switch to return to SHIKAI.", "warn")], null, 12)); }
-    public void ResumeNow(string how) { k.Guardian.Resume(Origin.Owner); k.Pipe.Broadcast("halted", new { halted = false, mode = "shikai" }); k.Pipe.Broadcast("sound", new { name = "done" }); k.Show(new("notice", [new Notice("SHIKAI active — ZANGETSU is ready.", "good")], null, 6)); }
+    public void Emergency(string how) { k.Guardian.EmergencyStop(how); k.Assistant.Interrupt(); _lastScreen = null; k.Pipe.Broadcast("halted", new { halted = true, mode = "shikai" }); k.Pipe.Broadcast("clear"); k.Pipe.Broadcast("pointer.clear", new { now = true }); k.Pipe.Broadcast("sound", new { name = "dismiss" }); k.Show(new("notice", [new Notice("SHIKAI standby active (halted mode). Actions are paused. Press Shift+Ctrl+Alt+C or click the mode switch to unleash BANKAI.", "normal")], null, 12)); }
+    public void ResumeNow(string how) { k.Guardian.Resume(Origin.Owner); k.Pipe.Broadcast("halted", new { halted = false, mode = "bankai" }); k.Pipe.Broadcast("sound", new { name = "done" }); k.Show(new("notice", [new Notice("BANKAI — Tensa Zangetsu unleashed! Full active mode is ON.", "good")], null, 6)); }
 
     async Task<object> CaptureScreenText(CancellationToken c)
     {
-        if (k.Guardian.Halted) return new { ok = false, note = "BANKAI (halted mode) is ON. Switch to SHIKAI before reading the screen." };
         if (k.Attention.Mode(k.Presence).Mode is Quiet.Privacy) return new { ok = false, note = "Privacy mode is active." };
         var front = Desk.Front();
         var tmp = Path.Combine(Path.GetTempPath(), $"zangetsu-snap-{Guid.NewGuid():n}.png");

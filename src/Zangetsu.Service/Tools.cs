@@ -101,7 +101,42 @@ public static class Tools
             new("page_open", "Open a web page in the owner's browser.", Obj(new { url = S("full address") }, "url"), (e, c) => { var u = Need(e, "url"); return Act(run.MayVisit(u) ? "url.open" : "data.share", new { host = u }, $"Open {u}", t => k.Hands.Browse(u, t), c); }),
             new("screen_look", "See inside any open app: its title and a numbered list of every button, link, chat, message, file name, text and field visible now. Use it before pressing, and whenever they ask what is on screen. Name the app whenever they mention one, such as WhatsApp. Look again after scrolling or pressing.", Obj(new { app = S("only if they named another open window") }), async (e, c) =>
             {
-                var f = Where(e); return f == null ? Absent(e) : Down(f) ?? Seen(await k.Hands.Look(f.Handle, c, true, true));
+                var f = Where(e);
+#if !WINDOWS
+                if (f == null || (Down(f) == null))
+                {
+                    var sight = f != null ? await k.Hands.Look(f.Handle, c, true, true) : null;
+                    if (sight != null && sight.Things.Count > 0) return Seen(sight);
+                    var tmp = Path.Combine(Path.GetTempPath(), $"zangetsu-look-{Guid.NewGuid():n}.png");
+                    try
+                    {
+                        await Ocr.Save(tmp);
+                        var txt = await Ocr.ReadFile(tmp, c);
+                        var title = f != null ? $"{Desk.Name(f)} — {f.Title}" : "Screen snapshot";
+                        if (txt.Trim().Length > 0)
+                        {
+                            var clip = txt.Length > 2400 ? txt[..2400] + "…" : txt;
+                            return Wrap(title, $"{title}\nVisible text (local OCR):\n{clip}");
+                        }
+                        return f != null
+                            ? $"Window in front: {title}. Screenshot worked, but no readable text was extracted (install tesseract-ocr for text reading). Do NOT say the screen is clear or empty."
+                            : "NOT DONE. Screenshot succeeded, but no readable text was extracted (install tesseract-ocr and check Wayland permissions). Do NOT say the screen is clear or empty.";
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        var why = PlatformInfo.IsWayland
+                            ? $"GNOME Wayland restricts silent screen capture while minimized ({ex.Message}). Switch to 'Zorin Desktop on Xorg' at login or install scrot/gnome-screenshot + tesseract-ocr."
+                            : $"Could not capture screen locally ({ex.Message}). Install scrot (or gnome-screenshot) and tesseract-ocr.";
+                        return f != null
+                            ? $"Window in front: {Desk.Name(f)} — {f.Title}. {why} Do NOT say the screen is clear."
+                            : $"NOT DONE. {why} Do NOT say the screen is clear or empty.";
+                    }
+                    finally { try { if (File.Exists(tmp)) File.Delete(tmp); } catch (IOException) { } }
+                }
+                return Down(f)!;
+#else
+                return f == null ? Absent(e) : Down(f) ?? Seen(await k.Hands.Look(f.Handle, c, true, true));
+#endif
             }),
             new("press", "Click something in any open app: a chat, message, file, video, link, button, tab or menu item. Give its number from the latest screen_look, or its visible words. If it isn't in view it is looked for by scrolling down. In a chat app, press the chat, then look again, then press the file or its View, Open or Download button. The owner's order is enough: never ask them to confirm a click.", Obj(new { app = S("the app it is in, if they named one"), number = new { type = "integer", description = "from the latest screen_look" }, name = S("visible words, if you have no number") }), async (e, c) =>
             {

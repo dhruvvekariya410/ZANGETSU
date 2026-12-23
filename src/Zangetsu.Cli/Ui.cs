@@ -49,6 +49,9 @@ static class UiServer
         ["bankai"] = ["ichigo-bankai.mp3", "bankai.mp3", "ichigo-bankai.wav", "bankai.wav"],
     };
 
+    static readonly string[] SwordSlots = ["sealed", "shikai", "bankai"];
+    static readonly string[] SwordExts = [".webm", ".webp", ".png", ".gif"];
+
     static readonly ConcurrentDictionary<Guid, StreamWriter> SseClients = new();
     static volatile string? LastSceneJson;
     static volatile string? LastGuideAtJson;
@@ -331,6 +334,65 @@ static class UiServer
                 return;
             }
 
+            if (req.HttpMethod == "GET" && path == "/api/sword/status")
+            {
+                if (!TokenMatches(req.Headers["X-Zangetsu-Token"], token))
+                {
+                    await WriteJson(res, 403, new { error = "Invalid session token." });
+                    return;
+                }
+                var dir = Paths.In("swords");
+                await WriteJson(res, 200, new
+                {
+                    ok = true,
+                    dir,
+                    sealedArt = FindSwordMeta("sealed"),
+                    shikaiArt = FindSwordMeta("shikai"),
+                    bankaiArt = FindSwordMeta("bankai"),
+                });
+                return;
+            }
+
+            if (req.HttpMethod == "GET" && path == "/api/sword")
+            {
+                if (!TokenMatches(req.QueryString["token"], token))
+                {
+                    await WriteJson(res, 403, new { error = "Invalid session token." });
+                    return;
+                }
+                await ServeSword(req, res, stop);
+                return;
+            }
+
+            if (req.HttpMethod == "POST" && path == "/api/sword")
+            {
+                if (!TokenMatches(req.Headers["X-Zangetsu-Token"], token))
+                {
+                    await WriteJson(res, 403, new { error = "Invalid session token." });
+                    return;
+                }
+                await SaveSword(req, res, stop);
+                return;
+            }
+
+            if (req.HttpMethod == "DELETE" && path == "/api/sword")
+            {
+                if (!TokenMatches(req.Headers["X-Zangetsu-Token"], token))
+                {
+                    await WriteJson(res, 403, new { error = "Invalid session token." });
+                    return;
+                }
+                var slot = (req.QueryString["slot"] ?? "").Trim().ToLowerInvariant();
+                if (!SwordSlots.Contains(slot))
+                {
+                    await WriteJson(res, 400, new { error = "Use slot=sealed, shikai, or bankai." });
+                    return;
+                }
+                ClearSwordSlot(slot);
+                await WriteJson(res, 200, new { ok = true, slot });
+                return;
+            }
+
             if (req.HttpMethod == "POST" && path == "/api/call")
             {
                 if (!TokenMatches(req.Headers["X-Zangetsu-Token"], token))
@@ -539,6 +601,114 @@ static class UiServer
         var targetPath = Path.Combine(dir, targetName);
         await File.WriteAllBytesAsync(targetPath, data, stop);
         await WriteJson(res, 200, new { ok = true, slot, file = targetName, bytes = data.Length });
+    }
+
+    static (string Path, string Ext, string Mime)? FindSwordFile(string slot)
+    {
+        if (!SwordSlots.Contains(slot)) return null;
+        var dir = Path.GetFullPath(Paths.In("swords"));
+        foreach (var ext in SwordExts)
+        {
+            var p = Path.Combine(dir, slot + ext);
+            if (!File.Exists(p)) continue;
+            var mime = ext switch { ".webm" => "video/webm", ".webp" => "image/webp", ".gif" => "image/gif", _ => "image/png" };
+            return (p, ext, mime);
+        }
+        return null;
+    }
+
+    static object? FindSwordMeta(string slot) => FindSwordFile(slot) is { } f
+        ? new { file = Path.GetFileName(f.Path), kind = f.Ext == ".webm" ? "video" : "image", mime = f.Mime }
+        : null;
+
+    static void ClearSwordSlot(string slot)
+    {
+        var dir = Path.GetFullPath(Paths.In("swords"));
+        foreach (var ext in SwordExts)
+        {
+            var p = Path.Combine(dir, slot + ext);
+            if (File.Exists(p)) File.Delete(p);
+        }
+    }
+
+    static bool LooksLikeSwordMedia(byte[] b, out string ext)
+    {
+        ext = "";
+        if (b.Length < 12) return false;
+        // PNG
+        if (b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47) { ext = ".png"; return true; }
+        // GIF
+        if (b[0] == (byte)'G' && b[1] == (byte)'I' && b[2] == (byte)'F' && b[3] == (byte)'8') { ext = ".gif"; return true; }
+        // WEBP (RIFF....WEBP)
+        if (b[0] == (byte)'R' && b[1] == (byte)'I' && b[2] == (byte)'F' && b[3] == (byte)'F'
+            && b[8] == (byte)'W' && b[9] == (byte)'E' && b[10] == (byte)'B' && b[11] == (byte)'P') { ext = ".webp"; return true; }
+        // WEBM / Matroska EBML header (1A 45 DF A3)
+        if (b[0] == 0x1A && b[1] == 0x45 && b[2] == 0xDF && b[3] == 0xA3) { ext = ".webm"; return true; }
+        return false;
+    }
+
+    static async Task ServeSword(HttpListenerRequest req, HttpListenerResponse res, CancellationToken stop)
+    {
+        var slot = (req.QueryString["slot"] ?? "").Trim().ToLowerInvariant();
+        if (FindSwordFile(slot) is not { } f)
+        {
+            await WriteJson(res, 404, new { error = "Custom sword media not installed." });
+            return;
+        }
+        try
+        {
+            var bytes = await File.ReadAllBytesAsync(f.Path, stop);
+            AddSecurityHeaders(res);
+            res.StatusCode = 200;
+            res.ContentType = f.Mime;
+            res.ContentLength64 = bytes.Length;
+            await res.OutputStream.WriteAsync(bytes, stop);
+            res.Close();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            await WriteJson(res, 404, new { error = "Custom sword media unavailable." });
+        }
+    }
+
+    static async Task SaveSword(HttpListenerRequest req, HttpListenerResponse res, CancellationToken stop)
+    {
+        var slot = (req.QueryString["slot"] ?? "").Trim().ToLowerInvariant();
+        if (!SwordSlots.Contains(slot))
+        {
+            await WriteJson(res, 400, new { error = "Use slot=sealed, shikai, or bankai." });
+            return;
+        }
+        const int maxBytes = 15 * 1024 * 1024;
+        if (req.ContentLength64 > maxBytes)
+        {
+            await WriteJson(res, 413, new { error = "Sword artwork/video must be under 15 MB." });
+            return;
+        }
+        using var ms = new MemoryStream();
+        var buf = new byte[32_768];
+        int read;
+        while ((read = await req.InputStream.ReadAsync(buf, stop)) > 0)
+        {
+            if (ms.Length + read > maxBytes)
+            {
+                await WriteJson(res, 413, new { error = "Sword artwork/video must be under 15 MB." });
+                return;
+            }
+            ms.Write(buf, 0, read);
+        }
+        var data = ms.ToArray();
+        if (!LooksLikeSwordMedia(data, out var ext))
+        {
+            await WriteJson(res, 400, new { error = "Only PNG, WebP, GIF, or WebM files are accepted." });
+            return;
+        }
+        var dir = Path.GetFullPath(Paths.In("swords"));
+        Directory.CreateDirectory(dir);
+        ClearSwordSlot(slot);
+        var targetName = slot + ext;
+        await File.WriteAllBytesAsync(Path.Combine(dir, targetName), data, stop);
+        await WriteJson(res, 200, new { ok = true, slot, file = targetName, kind = ext == ".webm" ? "video" : "image", bytes = data.Length });
     }
 
     static async Task ServeSse(HttpListenerResponse res, PipeClient pipe, CancellationToken stop)
