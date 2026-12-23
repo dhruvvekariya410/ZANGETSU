@@ -1,4 +1,4 @@
-# Draws ITACHI's own icon: nine curved leaves around a light, the original Aperture. Needs Pillow. Writes assets/itachi.ico.
+# Draws ZANGETSU's own icon: nine curved leaves around a light, the original Aperture. Needs Pillow. Writes assets/zangetsu.ico.
 import math, os
 from PIL import Image, ImageDraw, ImageFilter
 N = 1024; C = N / 2
@@ -11,4 +11,4 @@ for k in range(9):
         t = i / 40; r = 170 + 240 * t; edge.append((C + r * math.cos(a + 1.05 * t), C + r * math.sin(a + 1.05 * t))); back.append((C + r * math.cos(a + .50 + .78 * t), C + r * math.sin(a + .50 + .78 * t)))
     s = k / 9; l.polygon(edge + back[::-1], fill=(int(34 + 26 * s), int(104 + 60 * s), int(176 + 60 * s), 255)); l.line(edge, fill=(170, 228, 255, 255), width=9)
 im.alpha_composite(leaves); glow = Image.new('RGBA', (N, N), (0, 0, 0, 0)); g = ImageDraw.Draw(glow); g.ellipse((C - 130, C - 130, C + 130, C + 130), fill=(120, 215, 255, 255)); im.alpha_composite(glow.filter(ImageFilter.GaussianBlur(46))); ImageDraw.Draw(im).ellipse((C - 92, C - 92, C + 92, C + 92), fill=(232, 248, 255, 255))
-out = os.path.join(os.path.dirname(__file__), '..', 'assets', 'itachi.ico'); sizes = [256, 128, 64, 48, 32, 24, 16]; im.resize((256, 256), Image.LANCZOS).save(out, sizes=[(s, s) for s in sizes]); print('wrote', os.path.abspath(out))
+out = os.path.join(os.path.dirname(__file__), '..', 'assets', 'zangetsu.ico'); sizes = [256, 128, 64, 48, 32, 24, 16]; im.resize((256, 256), Image.LANCZOS).save(out, sizes=[(s, s) for s in sizes]); print('wrote', os.path.abspath(out))

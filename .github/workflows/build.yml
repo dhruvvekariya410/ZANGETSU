@@ -13,4 +13,4 @@ jobs:
       # The tests need a sound device and the voice models, so they run on a real PC; here everything is only built.
       - name: Build
         shell: bash
-        run: for p in src/Itachi.Service src/Itachi.Cli src/Itachi.Control src/Itachi.Spatial tests/Itachi.Tests; do dotnet build "$p" -c Release --nologo -v q || exit 1; done
+        run: for p in src/Zangetsu.Service src/Zangetsu.Cli src/Zangetsu.Control src/Zangetsu.Spatial tests/Zangetsu.Tests; do dotnet build "$p" -c Release --nologo -v q || exit 1; done

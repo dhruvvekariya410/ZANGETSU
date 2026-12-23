@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>ZangetsuSettings</AssemblyName>
+    <ApplicationIcon>..\..\assets\zangetsu.ico</ApplicationIcon>
+    <RootNamespace>Zangetsu.Control</RootNamespace>
+    <UseWPF>true</UseWPF>
+    <ApplicationManifest>..\Zangetsu.Shell\app.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="..\..\assets\fonts\Anek.ttf" Link="Anek.ttf" />
+    <PackageReference Include="QRCoder" Version="1.*" />
+    <ProjectReference Include="..\Zangetsu.Core\Zangetsu.Core.csproj" />
+  </ItemGroup>
+</Project>

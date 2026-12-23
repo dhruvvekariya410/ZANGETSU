@@ -10,5 +10,5 @@ export function readPage(host = location.hostname) {
   const site = sites.find(s => s.at.test(host)); let messages = [];
   if (site) messages = [...document.querySelectorAll(site.turns)].filter((e, _, all) => !all.some(o => o !== e && o.contains(e))).map(e => ({ role: site.who(e), text: text(e) })).filter(m => m.text);
   const found = messages.length > 0; if (!found) messages = [{ role: "page", text: text(document.querySelector("main, article") ?? document.body) }];
-  return { itachi: 1, url: location.origin + location.pathname, title: document.title || "Saved page", source: site?.name ?? host, at: new Date().toISOString(), recognised: found, messages };
+  return { zangetsu: 1, url: location.origin + location.pathname, title: document.title || "Saved page", source: site?.name ?? host, at: new Date().toISOString(), recognised: found, messages };
 }

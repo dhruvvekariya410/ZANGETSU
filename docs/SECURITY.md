@@ -2,7 +2,7 @@
 
 ## What can happen without asking you
 
-| Kind of action | Examples | When you ask directly | When a model or ITACHI itself wants it |
+| Kind of action | Examples | When you ask directly | When a model or ZANGETSU itself wants it |
 |---|---|---|---|
 | Read | your tasks, a public page | runs | runs |
 | Can be undone | add a task, open an app, pause a video, make an edited copy | runs | runs in Balanced and Autonomous, only suggests in Observer |
@@ -42,11 +42,11 @@ What remains open: a page could give a harmful link a harmless name.
 
 ## Credentials
 
-API keys and account tokens are encrypted with Windows data protection for your user account, in `data\secrets`. Each is sent only to the service it belongs to, over an encrypted connection. They are never written to logs, settings, the database or source files. ITACHI never asks for your Google password: sign-in happens on Google's own page in your browser.
+API keys and account tokens are encrypted with Windows data protection for your user account, in `data\secrets`. Each is sent only to the service it belongs to, over an encrypted connection. They are never written to logs, settings, the database or source files. ZANGETSU never asks for your Google password: sign-in happens on Google's own page in your browser.
 
 ## Microphone and screen
 
-- The microphone is closed unless you press `Ctrl+Alt+V` or turn on the wake word, which is off by default. With it on, sound is checked for the name on this PC. Only when the name is heard does sound go to Google, starting about 1.6 seconds before it. The wake word is set to be easily woken, so other talk or a TV can sometimes open a conversation. A mark on ITACHI's line shows whenever it is open.
+- The microphone is closed unless you press `Ctrl+Alt+V` or turn on the wake word, which is off by default. With it on, sound is checked for the name on this PC. Only when the name is heard does sound go to Google, starting about 1.6 seconds before it. The wake word is set to be easily woken, so other talk or a TV can sometimes open a conversation. A mark on ZANGETSU's line shows whenever it is open.
 - Window titles are used in memory to notice what you're doing and are not stored.
 - No screenshots are uploaded. Text recognition runs in Windows.
 - While a recorder is running, the overlay hides itself and the local model leaves the graphics card.
@@ -58,17 +58,17 @@ API keys and account tokens are encrypted with Windows data protection for your 
 | You ask about a person, place or topic | the topic | Wikipedia, Wikidata, Wikimedia Commons; Openverse too for a visual explanation |
 | You ask for research or ideas | search words | Google News, arXiv, GitHub, Hacker News, the pages found |
 | You add a Gemini key | your voice while a conversation is open | Google. On the free plan Google may use it to improve its products. |
-| You turn on "Use an online AI" | your questions, and what ITACHI looks up to answer them; not mail, memory or earlier chats | the service you chose |
+| You turn on "Use an online AI" | your questions, and what ZANGETSU looks up to answer them; not mail, memory or earlier chats | the service you chose |
 | You also turn on "Let the online AI see private things" | mail, memory and earlier chats, when a question needs them | the same service |
 | You press Download under Offline | nothing about you, only the request for the file | GitHub or Hugging Face |
 | You connect an account | requests to that account | Google or GitHub |
 | You set up the phone | encrypted text | your own Cloudflare account |
 
-Money: ITACHI itself costs nothing and buys nothing. If you enter a key of a paid service, that service charges you for use. ITACHI can't see the amount, so it limits the number of requests in a day (200 unless you change it).
+Money: ZANGETSU itself costs nothing and buys nothing. If you enter a key of a paid service, that service charges you for use. ZANGETSU can't see the amount, so it limits the number of requests in a day (200 unless you change it).
 
 ## Games and protected apps
 
-ITACHI does nothing to a game: it does not read, hook, inject or type into it. It only notices that a game is in front and goes quiet. It does not touch the Windows sign-in screen or administrator prompts, refuses to press approval shortcuts, and refuses to press its own buttons.
+ZANGETSU does nothing to a game: it does not read, hook, inject or type into it. It only notices that a game is in front and goes quiet. It does not touch the Windows sign-in screen or administrator prompts, refuses to press approval shortcuts, and refuses to press its own buttons.
 
 ## Checked by tests
 
@@ -76,6 +76,6 @@ ITACHI does nothing to a game: it does not read, hook, inject or type into it. I
 
 ## Known limits
 
-- ITACHI runs with your user rights. Other software running as you could read its database.
+- ZANGETSU runs with your user rights. Other software running as you could read its database.
 - The phone's key is in the pairing code and in the phone browser's storage. Anyone with the unlocked phone can see the summary. Pairing again locks out the old phone.
 - No independent security review has been done.

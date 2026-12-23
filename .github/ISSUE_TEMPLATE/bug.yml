@@ -14,7 +14,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: ITACHI version
+      label: ZANGETSU version
       description: Settings, About
       placeholder: 0.9.0
     validations: { required: true }
@@ -38,5 +38,5 @@ body:
     id: log
     attributes:
       label: Log
-      description: "From %LOCALAPPDATA%\\Itachi\\data\\logs, only the lines around the problem"
+      description: "From %LOCALAPPDATA%\\Zangetsu\\data\\logs, only the lines around the problem"
       render: text

@@ -1,25 +1,25 @@
 # Connecting accounts
 
-Nothing is connected until you do it. Each item below needs something only you can do. Open Settings by typing "settings" into ITACHI.
+Nothing is connected until you do it. Each item below needs something only you can do. Open Settings by typing "settings" into ZANGETSU.
 
-Commands below use `<ITACHI>` for the folder ITACHI is in. For an installed copy that is `%LOCALAPPDATA%\Programs\ITACHI`, with its programs in `app`; for a copy built from source it is the project folder, with its programs in `dist\app`.
+Commands below use `<ZANGETSU>` for the folder ZANGETSU is in. For an installed copy that is `%LOCALAPPDATA%\Programs\ZANGETSU`, with its programs in `app`; for a copy built from source it is the project folder, with its programs in `dist\app`.
 
 ## An online AI
 
-Settings, AI. Choose a service, press "Get a key", paste the key and press Enter. ITACHI checks it and suggests a model. OpenAI and Anthropic charge your account by use, and ITACHI can't see the amount; set a limit on their site. Settings, AI also has a daily limit on the number of requests.
+Settings, AI. Choose a service, press "Get a key", paste the key and press Enter. ZANGETSU checks it and suggests a model. OpenAI and Anthropic charge your account by use, and ZANGETSU can't see the amount; set a limit on their site. Settings, AI also has a daily limit on the number of requests.
 
 ## Gemini, for the natural voice (about 2 minutes)
 
 1. Go to https://aistudio.google.com/apikey and create a key in a project **without billing**. That is what keeps it free.
 2. In Settings, AI (or on the Start page), paste it next to Gemini.
 
-On the free plan Google may use what you say to improve its products. If you don't want that, leave the key out; ITACHI then uses the voice on this PC.
+On the free plan Google may use what you say to improve its products. If you don't want that, leave the key out; ZANGETSU then uses the voice on this PC.
 
 ## Google: Gmail, Calendar, Drive, Sheets, YouTube (about 10 minutes, once)
 
 Google requires your own app registration for this.
 
-1. Open https://console.cloud.google.com, create a project called ITACHI. Do not add billing.
+1. Open https://console.cloud.google.com, create a project called ZANGETSU. Do not add billing.
 2. APIs and Services, Library: enable Gmail API, Google Calendar API, Google Drive API, Google Sheets API, YouTube Data API v3.
 3. Google Auth Platform, Branding: fill in the app name and your email. Audience: External. Add yourself as a test user.
 4. Clients, Create client, Desktop app. Copy the client ID and secret into Settings, Connections.
@@ -27,7 +27,7 @@ Google requires your own app registration for this.
 
 While the app stays in "Testing", Google ends the sign-in after 7 days. Choosing "In production" avoids that; for your own use it does not need Google's review, but the warning page stays.
 
-| Account | ITACHI may | ITACHI can't |
+| Account | ZANGETSU may | ZANGETSU can't |
 |---|---|---|
 | Gmail | read mail, recognise sponsorships and deadlines; write drafts if you turn that on | send, delete, or change mail |
 | Calendar | read events and plan around them | change events |
@@ -44,19 +44,19 @@ https://github.com/settings/personal-access-tokens, new fine-grained token, publ
 You need a free Cloudflare account and [Node.js](https://nodejs.org). In a terminal:
 
 ```powershell
-cd <ITACHI>\cloud
+cd <ZANGETSU>\cloud
 npx wrangler login
-npx wrangler d1 create itachi
+npx wrangler d1 create zangetsu
 ```
 
-Copy the `database_id` it prints into `<ITACHI>\cloud\wrangler.toml`, then:
+Copy the `database_id` it prints into `<ZANGETSU>\cloud\wrangler.toml`, then:
 
 ```powershell
-npx wrangler d1 execute itachi --remote --file schema.sql
+npx wrangler d1 execute zangetsu --remote --file schema.sql
 npx wrangler deploy
 ```
 
-Put the address it prints into Settings, Connections, Phone. ITACHI shows two values and a QR code:
+Put the address it prints into Settings, Connections, Phone. ZANGETSU shows two values and a QR code:
 
 ```powershell
 npx wrangler secret put PC_HASH
@@ -69,21 +69,21 @@ Scan the code with the phone's camera, then use "Add to Home screen". The code i
 
 | Service | Bringing earlier conversations in | While you chat |
 |---|---|---|
-| ChatGPT | Settings, Data controls, Export. Then `itachi-cli import <file>` | not possible |
+| ChatGPT | Settings, Data controls, Export. Then `zangetsu-cli import <file>` | not possible |
 | Claude | Settings, Privacy, Export. Same import | through MCP, see below |
 | Gemini | Google Takeout, My Activity, Gemini Apps, JSON | not possible |
-| Any of them | the "Save to ITACHI" browser button, one page at a time | no |
+| Any of them | the "Save to ZANGETSU" browser button, one page at a time | no |
 
-**MCP** lets Claude Desktop or Claude Code read your plan and memory and add tasks. Turn on "Let them use ITACHI" in Settings, Connections, then:
+**MCP** lets Claude Desktop or Claude Code read your plan and memory and add tasks. Turn on "Let them use ZANGETSU" in Settings, Connections, then:
 
 ```powershell
-claude mcp add itachi -- <ITACHI>\app\itachi-cli.exe mcp
+claude mcp add zangetsu -- <ZANGETSU>\app\zangetsu-cli.exe mcp
 ```
 
-**Browser button (prototype):** in Chrome open `chrome://extensions`, turn on Developer mode, Load unpacked, choose `<ITACHI>\extension`. It saves the page you're on to Downloads\ITACHI, only when you press it. Tested on imitation pages, not yet on the real sites.
+**Browser button (prototype):** in Chrome open `chrome://extensions`, turn on Developer mode, Load unpacked, choose `<ZANGETSU>\extension`. It saves the page you're on to Downloads\ZANGETSU, only when you press it. Tested on imitation pages, not yet on the real sites.
 
 ## Not available
 
-- **vidIQ**: no sign-in exists that ITACHI could use. Shown as "Not available".
+- **vidIQ**: no sign-in exists that ZANGETSU could use. Shown as "Not available".
 - **YouTube Studio**: private analytics (revenue, retention) aren't read. Shown as "Limited".
 - **Instagram, WhatsApp, Discord, Notion**: not built.

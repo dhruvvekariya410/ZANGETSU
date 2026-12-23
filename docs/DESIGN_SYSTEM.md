@@ -1,6 +1,6 @@
 # Design system
 
-ITACHI has no window. It lives on one thin line at the top of the screen. Everything grows out of that line and goes back into it. If there is nothing worth saying, there is nothing to see.
+ZANGETSU has no window. It lives on one thin line at the top of the screen. Everything grows out of that line and goes back into it. If there is nothing worth saying, there is nothing to see.
 
 ## Principles
 
@@ -64,6 +64,6 @@ Short, plain sentences. The answer first, then the reason. An error says what ha
 | Knowledge | right edge | a person or topic, with its source |
 | Reading | right edge | research and long answers |
 | Notice | under the line | short results, questions needing yes or no |
-| Pointer | anywhere | ITACHI's own cursor and marks, separate from yours |
+| Pointer | anywhere | ZANGETSU's own cursor and marks, separate from yours |
 
 See `docs/screenshots` and `docs/demo`.

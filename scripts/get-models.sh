@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Downloads ITACHI's local runtimes and models from their official publishers. Safe to re-run: finished files are skipped,
+# Downloads ZANGETSU's local runtimes and models from their official publishers. Safe to re-run: finished files are skipped,
 # partial files resume, and nothing is written outside this project folder.
 # Usage: get-models.sh [small|core|reason|voice|all]
 set -u

@@ -1,4 +1,4 @@
-# Contributing to ITACHI
+# Contributing to ZANGETSU
 
 Thank you for helping. Small, focused changes are the easiest to accept.
 

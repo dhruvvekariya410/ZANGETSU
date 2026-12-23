@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds ITACHI (if missing), reopens the existing tab if already running,
+# Builds ZANGETSU (if missing), reopens the existing tab if already running,
 # or starts the live local Cockpit UI on http://127.0.0.1:3737/.
 set -e
 cd "$(dirname "$0")"
@@ -25,12 +25,12 @@ if (exec 3<>"/dev/tcp/127.0.0.1/${PORT}") 2>/dev/null; then
   exit 0
 fi
 
-if [ ! -x dist/app/itachi-cli ] || [ ! -x dist/app/ItachiCore ]; then
-  ./run.sh --build-only >>/tmp/itachi-ui.log 2>&1
+if [ ! -x dist/app/zangetsu-cli ] || [ ! -x dist/app/ZangetsuCore ]; then
+  ./run.sh --build-only >>/tmp/zangetsu-ui.log 2>&1
 fi
 
 if [ -t 1 ]; then
-  exec ./dist/app/itachi-cli ui --open "$@"
+  exec ./dist/app/zangetsu-cli ui --open "$@"
 else
-  nohup ./dist/app/itachi-cli ui --open "$@" >>/tmp/itachi-ui.log 2>&1 </dev/null &
+  nohup ./dist/app/zangetsu-cli ui --open "$@" >>/tmp/zangetsu-ui.log 2>&1 </dev/null &
 fi

@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Zangetsu.Live</RootNamespace>
+    <ApplicationManifest>..\..\src\Zangetsu.Shell\app.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Zangetsu.Hands\Zangetsu.Hands.csproj" />
+  </ItemGroup>
+</Project>

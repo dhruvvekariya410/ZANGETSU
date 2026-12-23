@@ -1,4 +1,4 @@
-// ITACHI's cloud node: a mailbox between the PC and the phone.
+// ZANGETSU's cloud node: a mailbox between the PC and the phone.
 // Everything it stores is encrypted before it arrives. It has no key, so it cannot read, search or act on any of it.
 const LIMIT = 256 * 1024, WAITING = 200;
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });

@@ -1,14 +1,14 @@
 # Architecture
 
-ITACHI is a small set of Windows programs written in C# on .NET 10. They talk over a named pipe that only your Windows account can open. No port is opened to the network.
+ZANGETSU is a small set of Windows programs written in C# on .NET 10. They talk over a named pipe that only your Windows account can open. No port is opened to the network.
 
 | Program | What it does | Runs |
 |---|---|---|
-| `ItachiSpatial.exe` (`src/Itachi.Spatial`) | The screen: cockpit, windows, typing bar, sound, shortcuts. Knows nothing and decides nothing. | Always |
-| `Itachi.exe` (`src/Itachi.Shell`) | The first version of the screen. | Only if you start the old look |
-| `ItachiCore.exe` (`src/Itachi.Service`) | Memory, planning, permissions, voice, models, accounts. | Always; started by the overlay |
-| `ItachiSettings.exe` (`src/Itachi.Control`) | Settings window. | Only while open |
-| `itachi-cli.exe` (`src/Itachi.Cli`) | Commands for scripts, plus `mcp` for other assistants. | On demand |
+| `ZangetsuSpatial.exe` (`src/Zangetsu.Spatial`) | The screen: cockpit, windows, typing bar, sound, shortcuts. Knows nothing and decides nothing. | Always |
+| `Zangetsu.exe` (`src/Zangetsu.Shell`) | The first version of the screen. | Only if you start the old look |
+| `ZangetsuCore.exe` (`src/Zangetsu.Service`) | Memory, planning, permissions, voice, models, accounts. | Always; started by the overlay |
+| `ZangetsuSettings.exe` (`src/Zangetsu.Control`) | Settings window. | Only while open |
+| `zangetsu-cli.exe` (`src/Zangetsu.Cli`) | Commands for scripts, plus `mcp` for other assistants. | On demand |
 | `llama-server.exe`, `whisper-server.exe` | Local reasoning and speech recognition. | Loaded when needed, released when idle |
 
 If the overlay or the core stops, the other keeps going and reconnects. Model processes belong to a Windows job that ends with the core, so none can be left behind.
@@ -53,9 +53,9 @@ Order of preference: Gemini Live, then a fully local chain (Silero voice detecti
 
 ## Data
 
-Everything ITACHI knows is in one `data` folder (beside the source in a copy with an `itachi.root` file, otherwise in `%LOCALAPPDATA%\Itachi`): one SQLite database, encrypted credentials, images it fetched, logs, and a backup per day for seven days. Deleting the folder resets ITACHI completely.
+Everything ZANGETSU knows is in one `data` folder (beside the source in a copy with an `zangetsu.root` file, otherwise in `%LOCALAPPDATA%\Zangetsu`): one SQLite database, encrypted credentials, images it fetched, logs, and a backup per day for seven days. Deleting the folder resets ZANGETSU completely.
 
-The action history is append-only. Each line includes the fingerprint of the line before it, and ITACHI checks the chain, so an edited history is detected.
+The action history is append-only. Each line includes the fingerprint of the line before it, and ZANGETSU checks the chain, so an edited history is detected.
 
 ## Phone and cloud node
 

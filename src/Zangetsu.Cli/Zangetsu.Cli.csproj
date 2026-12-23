@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><AssemblyName>zangetsu-cli</AssemblyName><RootNamespace>Zangetsu.Cli</RootNamespace></PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="ui\index.html" LogicalName="ui.index.html" />
+    <ProjectReference Include="..\Zangetsu.Core\Zangetsu.Core.csproj" />
+  </ItemGroup>
+</Project>

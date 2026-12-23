@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Zangetsu.Hands</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup Condition="$(TargetFramework.Contains('windows'))">
+    <Compile Remove="Linux\**\*.cs" />
+    <PackageReference Include="Interop.UIAutomationClient" Version="10.*" />
+  </ItemGroup>
+  <ItemGroup Condition="!$(TargetFramework.Contains('windows'))">
+    <Compile Remove="Win.cs;Hands.cs;Eyes.cs;Sight.cs;Daily.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Zangetsu.Core\Zangetsu.Core.csproj" />
+  </ItemGroup>
+</Project>

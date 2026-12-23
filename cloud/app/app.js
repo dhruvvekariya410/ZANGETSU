@@ -11,7 +11,7 @@ let online = true;
 
 function draw() {
   const s = get("snap", null), queue = get("queue", []);
-  if (!box) { $("lead").textContent = "Not paired yet"; $("why").textContent = "On your PC, open ITACHI settings, choose Connections, then Phone, and scan the code."; $("say").hidden = true; return; }
+  if (!box) { $("lead").textContent = "Not paired yet"; $("why").textContent = "On your PC, open ZANGETSU settings, choose Connections, then Phone, and scan the code."; $("say").hidden = true; return; }
   $("state").textContent = !online ? `Offline.${s ? ` From your PC ${ago(s.at)}.` : ""}` : s ? `From your PC ${ago(s.at)}` : "Waiting for your PC to send the first update.";
   const done = new Set(queue.concat(get("sent", [])).filter(q => q.kind === "done").map(q => q.task));
   const finished = (id, title) => { const b = el("button", "Mark done"); b.onclick = () => add({ kind: "done", task: id, title }); return b; };
