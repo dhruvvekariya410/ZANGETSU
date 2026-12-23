@@ -301,6 +301,10 @@
           <input type="text" id="inp-gemini-voice" placeholder="Gemini voice (e.g. Charon)" style="width:180px;" />
           <button id="btn-save-voice">Save voice</button>
         </div>
+        <div class="row" style="margin-top:6px;">
+          <label class="sw"><input type="checkbox" id="chk-suppress-echo" checked /> Suppress speaker echo (mute mic while speaking)</label>
+          <label class="sw"><input type="checkbox" id="chk-headphones" /> Using headphones (allow barge-in)</label>
+        </div>
       </div>
     </section>
 
@@ -667,6 +671,8 @@
         $("inp-day-cap").value = settings["cloud.day"] || "200";
         $("sel-voice-provider").value = settings["voice.provider"] || "gemini";
         $("inp-gemini-voice").value = settings["voice.gemini"] || "Charon";
+        $("chk-suppress-echo").checked = settings["voice.suppressEcho"] !== "false";
+        $("chk-headphones").checked = settings["voice.headphones"] === "true";
         $("voice-live-info").textContent = ai.voice === "gemini" ? "Gemini key saved" : "local fallback";
         $("sel-autonomy").value = (settings["autonomy"] || "balanced").toLowerCase();
         uiState.muted = settings["mute"] === "true";
@@ -865,6 +871,8 @@
       try {
         await api("settings.set", { key: "voice.provider", value: $("sel-voice-provider").value });
         await api("settings.set", { key: "voice.gemini", value: $("inp-gemini-voice").value.trim() || "Charon" });
+        await api("settings.set", { key: "voice.suppressEcho", value: $("chk-suppress-echo").checked ? "true" : "false" });
+        await api("settings.set", { key: "voice.headphones", value: $("chk-headphones").checked ? "true" : "false" });
         toast("Voice settings saved.");
       } catch (e) { toast(e.message, true); }
     });

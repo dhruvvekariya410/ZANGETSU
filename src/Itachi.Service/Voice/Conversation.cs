@@ -58,13 +58,21 @@ public sealed class Conversation : IVoice, IDisposable
     bool Mic_(bool on) { lock (_micGate) { if (on == _mic.Running) return false; if (on) { _ears ??= Make(); _ears.EnableWake(_wake); _ears.Reset(); _mic.Start(); } else { _mic.Stop(); } } k.Pipe.Broadcast("mic", new { open = _mic.Running }); return true; }
     Ears Make() { var e = new Ears(k.Settings.Get("voice.denoise", "auto") == "on", (float)k.Settings.Number("voice.pause", .55)); e.Started += Began; e.Paused += Guess; e.Resumed += () => { _early?.Cts.Cancel(); _early = null; }; e.Finished += Ended; e.Woken += Woke; return e; }
 
+    DateTime _echoHoldUntil;
+    bool SuppressEcho =>
+        k.Settings.Flag("voice.suppressEcho", true)
+        && !_mic.Echo
+        && !k.Settings.Flag("voice.headphones")
+        && (State == Talk.Speaking || _out.Playing || DateTime.UtcNow < _echoHoldUntil);
+
     void Listening()
     {
         foreach (var f in _frames.GetConsumingEnumerable())
             try
             {
+                if (State == Talk.Speaking || _out.Playing) _echoHoldUntil = DateTime.UtcNow.AddMilliseconds(350);
+                if (SuppressEcho) { _echo = Math.Max(_echo * .995f, _out.Level * .5f); continue; }
                 var rms = 0f; foreach (var x in f) rms += x * x; rms = MathF.Sqrt(rms / f.Length); Level(rms, false);
-                if (State == Talk.Speaking) _echo = Math.Max(_echo * .995f, _out.Level * .5f);
                 _past.Enqueue(f); while (_past.Count > 1.6 * Mic.Rate / Mic.Frame) _past.Dequeue();
                 _ears?.EnableWake(_wake); _ears?.Hear(f);
                 if (_live is { Open: true } l && State is not (Talk.Off or Talk.Waiting)) { var held = Interlocked.Exchange(ref _held, null) ?? []; if (held.Count == 0 || held[^1] != f) held.Add(f); foreach (var x in held) _ = l.Hear(x).ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted); }

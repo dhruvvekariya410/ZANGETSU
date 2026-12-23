@@ -159,7 +159,22 @@ public sealed class Mic(Func<string?> device) : IMic
 {
     public const int Rate = 16000, Frame = 512;
     Thread? _t; System.Diagnostics.Process? _p; volatile bool _run;
-    public event Action<float[]>? Heard; public bool Running => _run; public bool Echo => false; public string Name { get; private set; } = "";
+    public event Action<float[]>? Heard; public bool Running => _run; public bool Echo { get; private set; } public string Name { get; private set; } = "";
+
+    static bool IsEchoCancelledSource(string? sourceName)
+    {
+        var name = sourceName;
+        if (string.IsNullOrEmpty(name) && Itachi.Hands.PlatformInfo.HasTool("pactl"))
+        {
+            var (code, text, _) = Itachi.Hands.PlatformInfo.Run("pactl", ["get-default-source"], 1500);
+            if (code == 0 && text.Length > 0) name = text.Trim();
+        }
+        return !string.IsNullOrEmpty(name) &&
+            (name.Contains("echo-cancel", StringComparison.OrdinalIgnoreCase)
+             || name.Contains("echo_cancel", StringComparison.OrdinalIgnoreCase)
+             || name.Contains("webrtc", StringComparison.OrdinalIgnoreCase)
+             || name.Contains("aec", StringComparison.OrdinalIgnoreCase));
+    }
 
     public void Start()
     {
@@ -169,6 +184,7 @@ public sealed class Mic(Func<string?> device) : IMic
         if (pw == null && pa == null) throw new InvalidOperationException("No PipeWire (pw-cat) or PulseAudio (parec) recorder is installed.");
         var psi = pw != null ? new System.Diagnostics.ProcessStartInfo(pw) { UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true } : new System.Diagnostics.ProcessStartInfo(pa!) { UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true };
         var target = device();
+        Echo = IsEchoCancelledSource(target);
         if (pw != null)
         {
             foreach (var a in new[] { "--record", "--rate", Rate.ToString(), "--channels", "1", "--format", "s16", "-" }) psi.ArgumentList.Add(a);
