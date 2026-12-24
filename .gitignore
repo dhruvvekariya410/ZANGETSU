@@ -13,3 +13,5 @@ node_modules/
 *.db-shm
 *.user
 .serena/cache/
+__pycache__/
+*.pyc
