@@ -2,7 +2,7 @@
 # Installs ZANGETSU as a clickable Linux/Zorin OS desktop app:
 #   - Builds dist/app/ZangetsuCore and dist/app/zangetsu-cli (if missing or --rebuild)
 #   - Installs app menu launcher + Desktop icon
-#   - Automatically binds Shift+Ctrl+Alt+O / Z / X / C in GNOME/Zorin Settings
+#   - Automatically binds <Super><Alt>o / z / c / x in GNOME/Zorin Settings
 #   - Extracts local sound.zip MP3s into gitignored data/sounds/ if found
 #   - Optional --autostart starts ZangetsuCore quietly at login
 set -euo pipefail
