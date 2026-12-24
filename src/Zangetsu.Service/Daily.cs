@@ -63,7 +63,15 @@ public sealed partial class Assistant
                 if (!play || i["verb"]?.StartsWith("open", StringComparison.OrdinalIgnoreCase) == true) return w == null ? null : new(L(g, $"I can't see a {i["kind"]} like “{want}” in {Desk.Name(w)}.", $"“{want}” jaisa kuch {Desk.Name(w)} mein nahi dikha.", $"“{want}” जैसा कुछ {Desk.Name(w)} में नहीं दिखा।"), null, g, Ok: false);
                 return await Video(new("youtube", g, new() { ["q"] = want }), text, g, c);
             }
-            case "keys": { var combo = Combo(i); if (combo.Length == 0) return null; var f = Desk.Working(); var app = f == null ? "" : Desk.Name(f); return Plain(await Act("input.act", new { app, keys = combo }, $"Press {combo} in {app}", text, x => k.Hands.Keys(combo, f?.Handle ?? 0, x), g, c: c)); }
+            case "keys":
+            {
+                var combo = Combo(i); if (combo.Length == 0) return null;
+                var f = Desk.Working(); var app = f == null ? "" : Desk.Name(f);
+                var s = (f == null ? "" : f.App + " " + f.Title).ToLowerInvariant();
+                var enterRisk = combo.Split('+').Any(t => t.Equals("enter", StringComparison.OrdinalIgnoreCase) || t.Equals("return", StringComparison.OrdinalIgnoreCase)) &&
+                    Regex.IsMatch(s, @"\b(whatsapp|discord|slack|telegram|signal|teams|messenger|thunderbird|gmail|outlook|terminal|gnome-terminal|kgx|konsole|alacritty|kitty|xterm)\b");
+                return Plain(await Act("input.act", new { app, keys = combo }, $"Press {combo} in {app}", text, x => k.Hands.Keys(combo, f?.Handle ?? 0, x), g, c: c, forceAsk: enterRisk));
+            }
             case "weather": return await Weather(i["place"], g, c);
             case "city": { var p = CultureInfo.InvariantCulture.TextInfo.ToTitleCase(i["place"]!); k.Settings.Set("city", p, Origin.Owner); return Say($"Got it, {p}.", $"Theek hai, {p}.", $"ठीक है, {p}।"); }
             case "window": return await Window(i, text, g, c);

@@ -9,7 +9,7 @@ public enum Autonomy { Observer, Balanced, Autonomous }
 
 /// <param name="Scoped">The argument a standing grant may be narrowed to, e.g. the app or site.</param>
 public sealed record Capability(string Id, Risk Risk, string What, bool OwnerOnly = false, string? Scoped = null, bool Confirm = false);
-public sealed record ActionRequest(string Capability, object Args, Origin Origin, string Trigger, string Objective, bool Tainted = false, bool Named = false);
+public sealed record ActionRequest(string Capability, object Args, Origin Origin, string Trigger, string Objective, bool Tainted = false, bool Named = false, bool ForceAsk = false);
 public sealed record Decision(Verdict Verdict, string Reason, string? ApprovalId = null);
 public sealed record Approval(string Id, string Capability, string Args, string Summary, string Reason, Origin Origin, string Status, DateTimeOffset Created, DateTimeOffset Expires);
 public sealed record LedgerEntry(long Seq, string Action, DateTimeOffset At, string Phase, string Capability, Origin Origin, string Trigger, string Objective, JsonElement Detail, string Hash);
@@ -87,6 +87,7 @@ public sealed class GuardianService(Db db, EventLog events, Settings settings, I
 
         var grant = Grant(cap, args);
         if (grant == "never") return new(Verdict.Deny, "You've switched off my permission for this in settings.");
+        if (r.ForceAsk) return new(Verdict.Ask, "Sending messages, pressing Enter in chat/mail/terminal, or multi-line input needs your approval.");
         if (cap.Risk == Risk.Irreversible) return new(Verdict.Ask, "This can't be undone, so it needs your approval every time.");
         if (cap.Confirm) return new(Verdict.Ask, "This interrupts everything you have open, so I always check first.");
         // Set by code that compared the request with the owner's own words, never by a model. It covers one ordinary press, not anything weighty.

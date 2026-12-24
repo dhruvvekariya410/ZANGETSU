@@ -161,4 +161,17 @@ public class ServiceTests : IDisposable
         Assert.False(launch.Ok);
         Assert.Contains("SHIKAI", launch.Text);
     }
+
+    [Fact] public async Task Multiline_typing_and_disallowed_hotkeys_enforce_safety_even_with_grants()
+    {
+        k.Guardian.SetGrant("input.act", "*", "always", Origin.Owner);
+        _mind.Use("type_text", new { text = "hello\nsend now" }).Say("Approval requested.");
+        var r = await Ask("put the two-line note into the open document for me");
+        Assert.NotNull(r.Approval);
+
+        var tools = Tools.For(k, k.Assistant, "press ctrl+alt+delete", "en", new Run(), (_, _) => { }, _ => { });
+        var hk = tools.First(t => t.Name == "press_hotkey");
+        var res = await hk.Run(Json.Element(new { combo = "ctrl+alt+t" }), default);
+        Assert.Contains("NOT DONE", res);
+    }
 }

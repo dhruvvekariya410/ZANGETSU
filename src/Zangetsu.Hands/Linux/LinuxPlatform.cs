@@ -748,6 +748,66 @@ public sealed class HandsService(IPointer? pointer = null)
 
     List<Target> _numbered = [];
 
+    static readonly HashSet<string> ProtectedApps =
+    [
+        "1password", "bitwarden", "keepass", "keepassxc", "seahorse",
+        "gnome-keyring", "gnome-keyring-daemon", "polkit",
+        "polkit-gnome-authentication-agent-1", "gcr-prompter",
+        "pinentry", "pinentry-gtk-2", "pinentry-gnome3",
+        "lastpass", "dashlane", "enpass", "proton-pass"
+    ];
+
+    public static Func<bool>? PasswordFieldCheck { get; set; }
+    public static HashSet<string> CustomBlockedCombos { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public static bool IsProtectedWindow(Win32Window? w)
+    {
+        if (w == null) return false;
+        var app = w.App.ToLowerInvariant();
+        var title = w.Title.ToLowerInvariant();
+        if (ProtectedApps.Any(p => app.Contains(p, StringComparison.Ordinal))) return true;
+        if (title.Contains("1password", StringComparison.Ordinal) ||
+            title.Contains("bitwarden", StringComparison.Ordinal) ||
+            title.Contains("keepass", StringComparison.Ordinal) ||
+            title.Contains("unlock keyring", StringComparison.Ordinal) ||
+            title.Contains("unlock login keyring", StringComparison.Ordinal))
+            return true;
+        return false;
+    }
+
+    public static string? CheckSafeCombo(string combo)
+    {
+        var mapped = MapX11Combo(combo);
+        if (mapped.Length == 0) return $"Invalid key combination “{combo}”.";
+        var tokens = mapped.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(t => t.ToLowerInvariant()).ToHashSet();
+        if (tokens.Contains("ctrl") && tokens.Contains("alt"))
+            return "I don't press ctrl+alt system combinations.";
+        if ((tokens.Contains("super_l") || tokens.Contains("super_r")) && tokens.Contains("alt"))
+            return "I don't press ZANGETSU's own global hotkeys.";
+        if (CustomBlockedCombos.Contains(mapped) || CustomBlockedCombos.Contains(combo.Trim()))
+            return "I don't press ZANGETSU's own hotkeys.";
+        return null;
+    }
+
+    public static string? GuardWindow(nint window = 0)
+    {
+        if (!InputArmed) return NoInput.Message;
+        var front = Desk.Front();
+        if (Desk.IsOwn(front) && window == 0)
+            return "That's ZANGETSU's own window; only you can press things there.";
+        if (IsProtectedWindow(front))
+            return $"{Desk.Name(front!)} is a protected password or security window, so I leave it to you.";
+        var h = window != 0 ? window : Desk.Working()?.Handle ?? 0;
+        if (h != 0)
+        {
+            var w = Desk.Of(h);
+            if (Desk.IsOwn(w)) return "That's ZANGETSU's own window; only you can press things there.";
+            if (IsProtectedWindow(w)) return $"{Desk.Name(w)} is a protected password or security window, so I leave it to you.";
+        }
+        return null;
+    }
+
     public static Outcome MoveTo(int x, int y)
     {
         if (!InputArmed) return NoInput;
@@ -758,7 +818,7 @@ public sealed class HandsService(IPointer? pointer = null)
 
     public static Outcome ClickAt(int x, int y, int button = 1)
     {
-        if (!InputArmed) return NoInput;
+        if (GuardWindow() is { } blocked) return new(false, blocked);
         if (!PlatformInfo.IsX11 || !PlatformInfo.HasTool("xdotool")) return WaylandMsg;
         var r = PlatformInfo.Run("xdotool", ["mousemove", "--sync", x.ToString(), y.ToString(), "click", button.ToString()]);
         return r.Code == 0 ? new(true, $"Clicked at ({x}, {y}).", true) : new(false, r.Err);
@@ -777,7 +837,7 @@ public sealed class HandsService(IPointer? pointer = null)
 
     public async Task<Outcome> Press(string label, nint window = 0, CancellationToken c = default)
     {
-        if (!InputArmed) return NoInput;
+        if (GuardWindow(window) is { } blocked) return new(false, blocked);
         if (!PlatformInfo.IsX11 || !PlatformInfo.HasTool("xdotool")) return WaylandMsg;
         var (best, others) = await Find(label, window, false, true, c);
         if (best != null) return await Press(best, c);
@@ -788,7 +848,7 @@ public sealed class HandsService(IPointer? pointer = null)
 
     public async Task<Outcome> Press(Target t, CancellationToken c = default)
     {
-        if (!InputArmed) return NoInput;
+        if (GuardWindow(t.Window) is { } blocked) return new(false, blocked);
         if (!PlatformInfo.IsX11 || !PlatformInfo.HasTool("xdotool")) return WaylandMsg;
         var ms = _pointer?.Move(t.Cx, t.Cy) ?? 0;
         _pointer?.Mark("ring", t, t.Name);
@@ -852,14 +912,15 @@ public sealed class HandsService(IPointer? pointer = null)
 
     public async Task<Outcome> Type(string text, string? field = null, nint window = 0, CancellationToken c = default)
     {
-        if (!InputArmed) return NoInput;
+        if (GuardWindow(window) is { } blocked) return new(false, blocked);
+        if (PasswordFieldCheck?.Invoke() == true) return new(false, "That looks like a password field. Please type it yourself.");
         if (!PlatformInfo.IsX11 || !PlatformInfo.HasTool("xdotool")) return WaylandMsg;
         var target = window != 0 ? window : Desk.Working()?.Handle ?? 0;
         if (target != 0)
         {
-            if (Desk.IsOwn(Desk.Of(target))) return new(false, "I won't type into ZANGETSU's own window.");
             if (!await Desk.FocusWithTimeout(target, 2500, c)) return new(false, "Could not focus the target window before typing.");
         }
+        if (PasswordFieldCheck?.Invoke() == true) return new(false, "That's a password field. Please type it yourself.");
         var r = PlatformInfo.Run("xdotool", ["type", "--clearmodifiers", "--delay", "12", "--", text], Math.Max(4000, text.Length * 25));
         return r.Code == 0 && !HasXdotoolKeyError(r.Err) ? new(true, "Typed.", true) : new(false, r.Err.Length > 0 ? r.Err : "Typing failed.");
     }
@@ -871,14 +932,13 @@ public sealed class HandsService(IPointer? pointer = null)
 
     public async Task<Outcome> Keys(string combo, nint window = 0, CancellationToken c = default)
     {
-        if (!InputArmed) return NoInput;
+        if (GuardWindow(window) is { } blocked) return new(false, blocked);
+        if (CheckSafeCombo(combo) is { } unsafeMsg) return new(false, unsafeMsg);
         if (!PlatformInfo.IsX11 || !PlatformInfo.HasTool("xdotool")) return WaylandMsg;
         var mapped = MapX11Combo(combo);
-        if (mapped.Length == 0) return new(false, $"Invalid key combination “{combo}”.");
         var target = window != 0 ? window : Desk.Working()?.Handle ?? 0;
         if (target != 0)
         {
-            if (Desk.IsOwn(Desk.Of(target))) return new(false, "I won't send keys to ZANGETSU's own window.");
             if (!await Desk.FocusWithTimeout(target, 2500, c)) return new(false, "Could not focus the target window before pressing keys.");
         }
         var r = PlatformInfo.Run("xdotool", ["key", "--clearmodifiers", "--delay", "25", mapped]);
@@ -928,7 +988,7 @@ public sealed class HandsService(IPointer? pointer = null)
 
     public Task<Outcome> Scroll(bool down, double pages, nint window, CancellationToken c = default)
     {
-        if (!InputArmed) return Task.FromResult(NoInput);
+        if (GuardWindow(window) is { } blocked) return Task.FromResult(new Outcome(false, blocked));
         if (!PlatformInfo.IsX11 || !PlatformInfo.HasTool("xdotool")) return Task.FromResult(WaylandMsg);
         var btn = down ? "5" : "4";
         var count = Math.Max(1, (int)Math.Round(pages * 4));
@@ -939,4 +999,80 @@ public sealed class HandsService(IPointer? pointer = null)
 
     public Task<Outcome> ScrollEnd(bool down, nint window, CancellationToken c = default) => Keys(down ? "End" : "Home", window, c);
     public Task<Outcome> PressBest(string words, nint window, CancellationToken c) => Press(words, window, c);
+}
+
+/// <summary>Runs XInput2 physical kill-switch monitor (scripts/zangetsu-killswitch.py) only while BANKAI is active.</summary>
+public sealed class KillSwitchMonitor(Action<string> onKill) : IDisposable
+{
+    Process? _proc;
+    readonly Lock _gate = new();
+    bool _disposed;
+
+    static string? ScriptPath()
+    {
+        for (var d = new DirectoryInfo(AppContext.BaseDirectory); d != null; d = d.Parent)
+        {
+            var p = Path.Combine(d.FullName, "scripts", "zangetsu-killswitch.py");
+            if (File.Exists(p)) return p;
+        }
+        var cwd = Path.Combine(Environment.CurrentDirectory, "scripts", "zangetsu-killswitch.py");
+        return File.Exists(cwd) ? cwd : null;
+    }
+
+    public void Arm()
+    {
+        if (!PlatformInfo.IsX11) return;
+        lock (_gate)
+        {
+            if (_disposed || _proc is { HasExited: false }) return;
+            var script = ScriptPath();
+            var py = PlatformInfo.FindTool("python3");
+            if (script == null || py == null) return;
+            try
+            {
+                var psi = new ProcessStartInfo(py)
+                {
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true,
+                };
+                psi.ArgumentList.Add(script);
+                _proc = Process.Start(psi);
+                if (_proc == null) return;
+                var p = _proc;
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        while (!p.HasExited)
+                        {
+                            var line = await p.StandardOutput.ReadLineAsync();
+                            if (line == null) break;
+                            if (line.StartsWith("KILL ", StringComparison.Ordinal))
+                                onKill(line[5..].Trim());
+                        }
+                    }
+                    catch (Exception) { }
+                });
+            }
+            catch (Exception) { }
+        }
+    }
+
+    public void Disarm()
+    {
+        lock (_gate)
+        {
+            try { if (_proc is { HasExited: false }) { _proc.Kill(true); _proc.WaitForExit(300); } } catch (Exception) { }
+            try { _proc?.Dispose(); } catch (Exception) { }
+            _proc = null;
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (_gate) { _disposed = true; }
+        Disarm();
+    }
 }

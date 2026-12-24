@@ -65,9 +65,9 @@ public sealed partial class Assistant(Kernel k)
     // ------------------------------------------------------------------ acting
 
     /// <summary>Runs something through the guardian. If it needs approval, the question on screen is bound to this exact action.</summary>
-    public async Task<Reply> Act(string capability, object args, string summary, string trigger, Func<CancellationToken, Task<Outcome>> f, string lang, Origin origin = Origin.Owner, bool tainted = false, bool named = false, string? detail = null, Func<Task<Outcome>>? undo = null, CancellationToken c = default)
+    public async Task<Reply> Act(string capability, object args, string summary, string trigger, Func<CancellationToken, Task<Outcome>> f, string lang, Origin origin = Origin.Owner, bool tainted = false, bool named = false, string? detail = null, Func<Task<Outcome>>? undo = null, CancellationToken c = default, bool forceAsk = false)
     {
-        var q = new ActionRequest(capability, args, origin, trigger, summary, tainted, named); var o = await k.Guardian.Run(q, summary, f, cancel: c); if (capability is "input.act" or "app.launch" or "media.pause" or "window.manage" or "window.close" or "file.open" or "url.open") k.ActedAt = k.Clock.Now; if (o.Ok) Did(summary);
+        var q = new ActionRequest(capability, args, origin, trigger, summary, tainted, named, forceAsk); var o = await k.Guardian.Run(q, summary, f, cancel: c); if (capability is "input.act" or "app.launch" or "media.pause" or "window.manage" or "window.close" or "file.open" or "url.open") k.ActedAt = k.Clock.Now; if (o.Ok) Did(summary);
         if (o.Approval is { } id)
         {
             _resume[id] = a => k.Guardian.Run(q, summary, f, a); _lastPending = id; k.Sound("warn");

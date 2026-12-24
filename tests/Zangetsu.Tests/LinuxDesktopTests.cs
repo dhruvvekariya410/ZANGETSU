@@ -103,5 +103,42 @@ public sealed class LinuxDesktopTests
     {
         Assert.Equal(expected, HandsService.MapX11Combo(input));
     }
+
+    [Fact]
+    public async Task Linux_safety_blocks_password_managers_password_fields_ctrl_alt_and_zangetsu_hotkeys()
+    {
+        Assert.True(HandsService.IsProtectedWindow(new((nint)301, "Vault - Bitwarden", "bitwarden", null, 1111, false)));
+        Assert.True(HandsService.IsProtectedWindow(new((nint)302, "Unlock Login Keyring", "gcr-prompter", null, 1112, false)));
+        Assert.True(HandsService.IsProtectedWindow(new((nint)303, "Passwords - KeePassXC", "keepassxc", null, 1113, false)));
+        Assert.False(HandsService.IsProtectedWindow(new((nint)304, "README.md - Code", "code", null, 1114, false)));
+
+        Assert.NotNull(HandsService.CheckSafeCombo("ctrl+alt+End"));
+        Assert.NotNull(HandsService.CheckSafeCombo("ctrl+alt+t"));
+        Assert.NotNull(HandsService.CheckSafeCombo("win+alt+c"));
+        Assert.NotNull(HandsService.CheckSafeCombo("super+alt+o"));
+        Assert.Null(HandsService.CheckSafeCombo("ctrl+l"));
+        Assert.Null(HandsService.CheckSafeCombo("f5"));
+
+        var prevArm = HandsService.InputArmed;
+        var prevPw = HandsService.PasswordFieldCheck;
+        HandsService.InputArmed = true;
+        HandsService.PasswordFieldCheck = () => true;
+        try
+        {
+            var hands = new HandsService();
+            var typed = await hands.Type("secret123");
+            Assert.False(typed.Ok);
+            Assert.Contains("password field", typed.Message, StringComparison.OrdinalIgnoreCase);
+
+            var badKey = await hands.Keys("ctrl+alt+End");
+            Assert.False(badKey.Ok);
+            Assert.Contains("ctrl+alt", badKey.Message, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            HandsService.InputArmed = prevArm;
+            HandsService.PasswordFieldCheck = prevPw;
+        }
+    }
 }
 #endif

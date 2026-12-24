@@ -106,6 +106,7 @@ public sealed class Host : IDisposable
         k.On("shortcuts.test", _ => Task.FromResult<object?>(ShortcutsTest()));
 #if !WINDOWS
         _pointer = new LinuxPointerOverlay();
+        _killSwitch = new KillSwitchMonitor(reason => Emergency($"kill-switch ({reason})"));
         k.PointerTap = (name, payload) => _pointer?.Send(name, payload);
 #endif
         // Start in SHIKAI standby (halted mode) so nothing acts until the owner unleashes BANKAI.
@@ -113,11 +114,13 @@ public sealed class Host : IDisposable
             k.Guardian.EmergencyStop("startup");
 #if !WINDOWS
         _pointer?.Send("pointer.mode", new { bankai = !k.Guardian.Halted });
+        if (!k.Guardian.Halted && Environment.GetEnvironmentVariable("ZANGETSU_NO_KEYS") == null) _killSwitch?.Arm();
 #endif
     }
 
 #if !WINDOWS
     readonly LinuxPointerOverlay? _pointer;
+    readonly KillSwitchMonitor? _killSwitch;
 #endif
 
     static void OpenUrl(string url)
@@ -180,6 +183,7 @@ public sealed class Host : IDisposable
     {
         k.Guardian.EmergencyStop(how); k.Assistant.Interrupt(); _lastScreen = null;
 #if !WINDOWS
+        _killSwitch?.Disarm();
         _pointer?.Send("pointer.mode", new { bankai = false });
         _pointer?.Send("pointer.clear", new { now = true });
 #endif
@@ -192,6 +196,7 @@ public sealed class Host : IDisposable
         k.Guardian.Resume(Origin.Owner);
 #if !WINDOWS
         _pointer?.Send("pointer.mode", new { bankai = true });
+        if (Environment.GetEnvironmentVariable("ZANGETSU_NO_KEYS") == null) _killSwitch?.Arm();
 #endif
         k.Pipe.Broadcast("halted", new { halted = false, mode = "bankai" }); k.Pipe.Broadcast("sound", new { name = "done" });
         k.Show(new("notice", [new Notice("BANKAI — Tensa Zangetsu unleashed! Full active mode is ON.", "good")], null, 6));
@@ -408,6 +413,7 @@ public sealed class Host : IDisposable
 
     public void Dispose() { _stop.Cancel(); _keys?.Dispose();
 #if !WINDOWS
+        _killSwitch?.Dispose();
         _pointer?.Dispose();
 #endif
         (k.Voice as IDisposable)?.Dispose(); k.Dispose(); }
