@@ -157,5 +157,35 @@ public sealed class LinuxDesktopTests
         Assert.Equal(2020, rx);
         Assert.Equal(1130, ry);
     }
+
+    [Fact]
+    public void Static_sword_mode_defaults_without_eager_webgl_or_threejs()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        string? htmlPath = null;
+        while (dir is not null)
+        {
+            var candidate = Path.Combine(dir.FullName, "src", "Zangetsu.Cli", "ui", "index.html");
+            if (File.Exists(candidate)) { htmlPath = candidate; break; }
+            dir = dir.Parent;
+        }
+        Assert.NotNull(htmlPath);
+        var html = File.ReadAllText(htmlPath!);
+
+        // Must NOT eagerly import Three.js or GLTFLoader via <script type="module">.
+        Assert.DoesNotContain("<script type=\"module\">", html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("import * as THREE from \"/vendor/three.module.js\"", html, StringComparison.Ordinal);
+
+        // Must default sword mode to static and gate 3D behind lazy ensureZangetsu3D.
+        Assert.Contains("settings[\"sword.mode\"] || \"static\"", html, StringComparison.Ordinal);
+        Assert.Contains("uiState.swordMode = uiState.swordMode || \"static\"", html, StringComparison.Ordinal);
+        Assert.Contains("window.ensureZangetsu3D = function", html, StringComparison.Ordinal);
+        Assert.Contains("if (mode !== \"3d\")", html, StringComparison.Ordinal);
+        Assert.Contains("import(\"/vendor/three.module.js\")", html, StringComparison.Ordinal);
+        Assert.Contains("import(\"/vendor/GLTFLoader.js\")", html, StringComparison.Ordinal);
+        Assert.Contains("!document.hidden && document.hasFocus()", html, StringComparison.Ordinal);
+        Assert.Contains("body.compact", html, StringComparison.Ordinal);
+        Assert.Contains("bakeSwordSnapshot", html, StringComparison.Ordinal);
+    }
 }
 #endif

@@ -289,6 +289,21 @@
     body.bankai #sword-custom-img, body.bankai #sword-custom-vid {
       filter: drop-shadow(0 0 22px rgba(239,68,68,.38));
     }
+    @keyframes sword-css-transform {
+      0% { transform: scale(0.96); filter: brightness(1.0) drop-shadow(0 0 8px rgba(128,219,237,.2)); }
+      25% { transform: scale(1.04); filter: brightness(1.65) drop-shadow(0 0 34px rgba(255,255,255,.75)); }
+      65% { transform: scale(1.01); filter: brightness(1.25) drop-shadow(0 0 26px rgba(239,68,68,.55)); }
+      100% { transform: scale(1.0); }
+    }
+    .sword-canvas-wrap.css-transforming #sword-custom-img,
+    .sword-canvas-wrap.css-transforming canvas#sword {
+      animation: sword-css-transform 1.2s cubic-bezier(.2,.8,.2,1) 1;
+    }
+    body.compact .sword-canvas-wrap { height: 112px; }
+    body.compact .viz-bars { display: none; }
+    body.compact .chips { display: none; }
+    body.compact .reply-area { max-height: 220px; }
+    body.compact .shikai-banner { padding: 4px 10px; font-size: 11px; }
     canvas#sword3d {
       position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%;
       display: none; cursor: grab; touch-action: none;
@@ -426,6 +441,7 @@
         <div class="actions">
           <span class="muted mono tabular" id="clock" style="font-size:12px;margin-right:2px;">--:--</span>
           <button id="btn-toggle-viz" title="Open or close side-by-side Visualization stage">Visuals</button>
+          <button id="btn-compact" title="Toggle compact low-footprint window mode">Compact</button>
           <button id="btn-brief">Briefing</button>
           <button id="btn-listen" class="primary">Listen</button>
           <button id="btn-mute">Mute</button>
@@ -643,35 +659,45 @@
         <button id="btn-sync-connectors" class="primary">Sync All Apps Now</button>
       </div>
 
-      <!-- Custom HD Swords (GLB 3D / PNG / WebP / GIF / WebM) -->
+      <!-- Custom HD Swords (Static PNG/WebP default · Optional Transform · Lazy 3D GLB) -->
       <div class="card">
-        <div class="row between">
-          <strong>Custom HD Swords (3D GLB Models / Artwork / WebM)</strong>
-          <span class="badge" id="sword-art-badge">procedural</span>
+        <div class="row between" style="flex-wrap:wrap;gap:8px;">
+          <strong>Sword Display Mode &amp; Artwork</strong>
+          <div class="row" style="gap:8px;">
+            <select id="sel-sword-mode" title="Saved to config. Static mode loads zero WebGL/Three.js.">
+              <option value="static">Static (Default · 0 WebGL)</option>
+              <option value="transform">One-time transform (1.2 s CSS FX)</option>
+              <option value="3d">3D interactive (lazy, pauses unfocused)</option>
+            </select>
+            <span class="badge" id="sword-art-badge">static</span>
+          </div>
         </div>
-        <div class="muted" style="font-size:12px;">Upload <code class="mono">.glb</code> (v2) 3D sword models or HD transparent PNG/WebP/GIF/WebM (max 25 MB, stored privately in <code class="mono">data/swords/</code>). 3D swords auto-align horizontally with studio reflections, lighting glint, transformation VFX &amp; audio. Drag the 3D blade to inspect it.</div>
+        <div class="muted" style="font-size:12px;">Default <strong>Static</strong> mode never loads Three.js or creates a WebGL context (best for 4 GB RAM / GeForce 920M). Upload <code class="mono">.glb</code> (v2) or PNG/WebP/GIF/WebM (max 25 MB, stored in <code class="mono">data/swords/</code>), then click <strong>Bake PNG</strong> to save a fast static snapshot from any <code class="mono">.glb</code>.</div>
         <div class="grid-3">
-          <div class="row between" style="background:var(--surface-3);padding:8px 10px;border-radius:7px;border:1px solid var(--border);">
+          <div class="col" style="gap:6px;background:var(--surface-3);padding:8px 10px;border-radius:7px;border:1px solid var(--border);">
             <span style="font-size:12px;">Sealed: <strong id="sw-sealed-state" class="muted">built-in</strong></span>
-            <div class="row" style="gap:4px;">
+            <div class="row" style="gap:4px;flex-wrap:wrap;">
               <input type="file" id="file-sw-sealed" accept=".glb,.png,.webp,.gif,.webm,model/gltf-binary,image/png,image/webp,image/gif,video/webm" style="display:none;" />
               <button onclick="$('file-sw-sealed').click()">Upload</button>
+              <button onclick="bakeSwordSnapshot('sealed')" id="btn-bake-sealed" title="Render a horizontal static PNG from your uploaded .glb">Bake PNG</button>
               <button onclick="resetSword('sealed')">Reset</button>
             </div>
           </div>
-          <div class="row between" style="background:var(--surface-3);padding:8px 10px;border-radius:7px;border:1px solid var(--border);">
+          <div class="col" style="gap:6px;background:var(--surface-3);padding:8px 10px;border-radius:7px;border:1px solid var(--border);">
             <span style="font-size:12px;">Shikai: <strong id="sw-shikai-state" class="muted">built-in</strong></span>
-            <div class="row" style="gap:4px;">
+            <div class="row" style="gap:4px;flex-wrap:wrap;">
               <input type="file" id="file-sw-shikai" accept=".glb,.png,.webp,.gif,.webm,model/gltf-binary,image/png,image/webp,image/gif,video/webm" style="display:none;" />
               <button onclick="$('file-sw-shikai').click()">Upload</button>
+              <button onclick="bakeSwordSnapshot('shikai')" id="btn-bake-shikai" title="Render a horizontal static PNG from your uploaded .glb">Bake PNG</button>
               <button onclick="resetSword('shikai')">Reset</button>
             </div>
           </div>
-          <div class="row between" style="background:var(--surface-3);padding:8px 10px;border-radius:7px;border:1px solid var(--border);">
+          <div class="col" style="gap:6px;background:var(--surface-3);padding:8px 10px;border-radius:7px;border:1px solid var(--border);">
             <span style="font-size:12px;">Bankai: <strong id="sw-bankai-state" class="muted">built-in</strong></span>
-            <div class="row" style="gap:4px;">
+            <div class="row" style="gap:4px;flex-wrap:wrap;">
               <input type="file" id="file-sw-bankai" accept=".glb,.png,.webp,.gif,.webm,model/gltf-binary,image/png,image/webp,image/gif,video/webm" style="display:none;" />
               <button onclick="$('file-sw-bankai').click()">Upload</button>
+              <button onclick="bakeSwordSnapshot('bankai')" id="btn-bake-bankai" title="Render a horizontal static PNG from your uploaded .glb">Bake PNG</button>
               <button onclick="resetSword('bankai')">Reset</button>
             </div>
           </div>
@@ -1085,67 +1111,104 @@
     $("file-shikai").addEventListener("change", e => { uploadSound("shikai", e.target.files[0]); e.target.value = ""; });
     $("file-bankai").addEventListener("change", e => { uploadSound("bankai", e.target.files[0]); e.target.value = ""; });
 
-    // ------------------------------------------------------------ Custom HD Sword Media
+    uiState.swordMode = uiState.swordMode || "static";
+    uiState.swordStatic = uiState.swordStatic || { sealed: null, shikai: null, bankai: null };
+    uiState.swordModel = uiState.swordModel || { sealed: null, shikai: null, bankai: null };
+
     async function refreshSwordStatus() {
       try {
         const r = await fetch("/api/sword/status", { headers: { "X-Zangetsu-Token": TOKEN } });
         if (!r.ok) return;
         const d = await r.json();
         uiState.swordStatus = { sealed: d.sealedArt || null, shikai: d.shikaiArt || null, bankai: d.bankaiArt || null };
+        uiState.swordStatic = { sealed: d.sealedStatic || null, shikai: d.shikaiStatic || null, bankai: d.bankaiStatic || null };
+        uiState.swordModel = { sealed: d.sealedModel || null, shikai: d.shikaiModel || null, bankai: d.bankaiModel || null };
         let loaded = 0;
         for (const slot of ["sealed", "shikai", "bankai"]) {
+          const st = uiState.swordStatic[slot];
+          const md = uiState.swordModel[slot];
           const meta = uiState.swordStatus[slot];
-          if (meta) loaded++;
+          if (st || md || meta) loaded++;
           const el = $("sw-" + slot + "-state");
           if (el) {
-            el.textContent = meta ? (meta.kind === "model" ? `3D · ${meta.file}` : meta.file) : "built-in";
-            el.style.color = meta ? "var(--green)" : "var(--mist)";
+            if (st && md) el.textContent = `PNG + 3D`;
+            else if (st) el.textContent = st.file;
+            else if (md) el.textContent = `3D · ${md.file}`;
+            else if (meta) el.textContent = meta.file;
+            else el.textContent = "built-in";
+            el.style.color = (st || md || meta) ? "var(--green)" : "var(--mist)";
           }
+          const bakeBtn = $("btn-bake-" + slot);
+          if (bakeBtn) bakeBtn.disabled = !md;
         }
-        $("sword-art-badge").textContent = loaded ? `${loaded}/3 custom` : "procedural";
+        $("sword-art-badge").textContent = uiState.swordMode === "3d" ? (loaded ? `3d · ${loaded}/3` : "3d") : uiState.swordMode === "transform" ? "transform" : (loaded ? `static · ${loaded}/3` : "static");
         $("sword-art-badge").className = "badge " + (loaded ? "ok" : "");
         syncCustomSwordLayer();
+        if (typeof scheduleSwordFrame === "function") scheduleSwordFrame(true);
       } catch {}
     }
 
     function syncCustomSwordLayer() {
       const slot = uiState.blade;
-      const meta = uiState.swordStatus[slot];
+      const mode = uiState.swordMode || "static";
       const img = $("sword-custom-img"), vid = $("sword-custom-vid"), c3d = $("sword3d"), hint = $("sword-3d-hint");
-      if (!meta) {
-        img.style.display = "none"; vid.style.display = "none";
+      const staticMeta = uiState.swordStatic?.[slot];
+      const modelMeta = uiState.swordModel?.[slot];
+      const anyMeta = uiState.swordStatus?.[slot];
+
+      const hideVid = () => {
+        vid.style.display = "none";
         if (vid.getAttribute("src")) { vid.pause(); vid.removeAttribute("src"); vid.dataset.url = ""; }
+      };
+
+      // In Static (default) or One-time transform modes: NEVER load Three.js or create a WebGL context!
+      if (mode !== "3d") {
+        window.Zangetsu3D?.hide();
+        c3d.style.display = "none";
+        hint.classList.remove("show");
+        hideVid();
+        if (staticMeta) {
+          const url = `/api/sword?slot=${encodeURIComponent(slot)}&kind=static&token=${encodeURIComponent(TOKEN)}&v=${encodeURIComponent(staticMeta.file)}`;
+          if (img.dataset.url !== url) { img.dataset.url = url; img.src = url; }
+          img.style.display = "block";
+        } else {
+          img.style.display = "none";
+          img.removeAttribute("src");
+          img.dataset.url = "";
+        }
+        if (typeof scheduleSwordFrame === "function") scheduleSwordFrame(true);
+        return;
+      }
+
+      // 3D interactive mode: lazy-load Three.js only when user explicitly selects 3D mode.
+      const meta = modelMeta || anyMeta;
+      if (!meta) {
+        img.style.display = "none"; hideVid();
         c3d.style.display = "none"; hint.classList.remove("show");
         window.Zangetsu3D?.hide();
         return;
       }
-      const url = `/api/sword?slot=${encodeURIComponent(slot)}&token=${encodeURIComponent(TOKEN)}&v=${encodeURIComponent(meta.file)}`;
       if (meta.kind === "model") {
-        img.style.display = "none"; vid.style.display = "none";
-        if (vid.getAttribute("src")) { vid.pause(); vid.removeAttribute("src"); vid.dataset.url = ""; }
-        if (window.Zangetsu3D) {
-          c3d.style.display = "block";
-          hint.classList.add("show");
-          window.Zangetsu3D.show(slot, url, meta.file).catch(() => {
+        const url = `/api/sword?slot=${encodeURIComponent(slot)}&kind=model&token=${encodeURIComponent(TOKEN)}&v=${encodeURIComponent(meta.file)}`;
+        img.style.display = "none"; hideVid();
+        c3d.style.display = "block"; hint.classList.add("show");
+        window.ensureZangetsu3D().then(api3d => {
+          if (!api3d) { c3d.style.display = "none"; hint.classList.remove("show"); return; }
+          api3d.show(slot, url, meta.file).catch(() => {
             c3d.style.display = "none"; hint.classList.remove("show");
-            uiState.swordStatus[slot] = null;
           });
-        } else {
-          // 3D module still initializing; keep pending so onReady can display it immediately.
-          c3d.style.display = "block";
-          hint.classList.add("show");
-          window._pendingSword3D = { slot, url, file: meta.file };
-        }
+        });
       } else if (meta.kind === "video") {
+        const url = `/api/sword?slot=${encodeURIComponent(slot)}&token=${encodeURIComponent(TOKEN)}&v=${encodeURIComponent(meta.file)}`;
         window.Zangetsu3D?.hide(); c3d.style.display = "none"; hint.classList.remove("show");
         img.style.display = "none";
         if (vid.dataset.url !== url) { vid.dataset.url = url; vid.src = url; }
         vid.style.display = "block";
         vid.play().catch(() => {});
       } else {
+        const url = `/api/sword?slot=${encodeURIComponent(slot)}&kind=static&token=${encodeURIComponent(TOKEN)}&v=${encodeURIComponent(meta.file)}`;
         window.Zangetsu3D?.hide(); c3d.style.display = "none"; hint.classList.remove("show");
-        vid.style.display = "none";
-        if (vid.getAttribute("src")) { vid.pause(); vid.removeAttribute("src"); vid.dataset.url = ""; }
+        hideVid();
         if (img.dataset.url !== url) { img.dataset.url = url; img.src = url; }
         img.style.display = "block";
       }
@@ -1167,6 +1230,27 @@
         await refreshSwordStatus();
       } catch (e) { toast(e.message, true); }
     }
+    window.bakeSwordSnapshot = async slot => {
+      const md = uiState.swordModel?.[slot];
+      if (!md) { toast(`Upload a .glb model for ${slot} first.`, true); return; }
+      try {
+        toast(`Baking static PNG snapshot for ${slot}…`);
+        const api3d = await window.ensureZangetsu3D();
+        if (!api3d || !api3d.bakePng) throw new Error("WebGL unavailable for baking.");
+        const url = `/api/sword?slot=${encodeURIComponent(slot)}&kind=model&token=${encodeURIComponent(TOKEN)}&v=${encodeURIComponent(md.file)}`;
+        const blob = await api3d.bakePng(slot, url);
+        const r = await fetch(`/api/sword?slot=${encodeURIComponent(slot)}&keepGlb=1`, {
+          method: "POST",
+          headers: { "X-Zangetsu-Token": TOKEN, "Content-Type": "image/png" },
+          body: blob,
+        });
+        const d = await r.json().catch(() => ({ error: "Save failed." }));
+        if (!r.ok || !d.ok) throw new Error(d.error || `HTTP ${r.status}`);
+        toast(`Baked static PNG for ${slot} (${Math.round(d.bytes / 1024)} KB). Your .glb was kept.`);
+        if (uiState.swordMode !== "3d") api3d.hide();
+        await refreshSwordStatus();
+      } catch (e) { toast(`Bake failed: ${e.message}`, true); }
+    };
     window.resetSword = async slot => {
       try {
         await fetch(`/api/sword?slot=${encodeURIComponent(slot)}`, { method: "DELETE", headers: { "X-Zangetsu-Token": TOKEN } });
@@ -1195,6 +1279,7 @@
         triggerTransformFx(next);
         playTransformSound(next);
       }
+      if (typeof scheduleSwordFrame === "function") scheduleSwordFrame(true);
     }
 
     function engageShikai() {
@@ -1204,6 +1289,20 @@
     }
 
     function triggerTransformFx(kind) {
+      const mode = uiState.swordMode || "static";
+      if (mode === "static") return;
+      if (mode === "transform") {
+        if (uiState.reducedMotion) return;
+        const wrap = document.querySelector(".sword-canvas-wrap");
+        if (wrap) {
+          wrap.classList.remove("css-transforming");
+          void wrap.offsetWidth;
+          wrap.classList.add("css-transforming");
+          clearTimeout(window._cssTxTimer);
+          window._cssTxTimer = setTimeout(() => wrap.classList.remove("css-transforming"), 1250);
+        }
+        return;
+      }
       window.Zangetsu3D?.pulse(kind);
       if (uiState.reducedMotion) return;
       const fxOv = $("fx-overlay");
@@ -1232,6 +1331,7 @@
         });
       }
       uiState.fx = { active: true, type: kind, t: 0, dur: kind === "bankai" ? 1.2 : 0.9, particles: pts };
+      if (typeof scheduleSwordFrame === "function") scheduleSwordFrame(true);
     }
 
     const swordCanvas = $("sword"), sctx = swordCanvas.getContext("2d");
@@ -1549,8 +1649,10 @@
       sctx.fillStyle = aura;
       sctx.fillRect(-280, -110, 560, 220);
 
-      // Draw procedural sword geometry unless a custom HD PNG/WebP/GIF/WebM is loaded for this form
-      if (!uiState.swordStatus[uiState.blade]) {
+      // Draw procedural sword geometry unless a visible custom static image (or active 3D model) is displayed
+      const hasStaticImg = !!uiState.swordStatic?.[uiState.blade];
+      const hasActive3d = uiState.swordMode === "3d" && !!uiState.swordModel?.[uiState.blade];
+      if (!hasStaticImg && !hasActive3d) {
         if (uiState.blade === "sealed") drawSealed(sctx, now);
         else if (uiState.blade === "shikai") drawShikai(sctx, now);
         else drawBankai(sctx, now, dt);
@@ -1607,11 +1709,30 @@
     }
 
     let lastFrame = performance.now();
-    (function loop(now) {
-      drawFrame(now, Math.min(0.05, (now - lastFrame) / 1000));
+    let swordRaf = 0;
+    function scheduleSwordFrame(forceOnce = false) {
+      if (forceOnce && !swordRaf) {
+        swordRaf = requestAnimationFrame(loop);
+      } else if (!swordRaf && shouldAnimate2D()) {
+        swordRaf = requestAnimationFrame(loop);
+      }
+    }
+    function shouldAnimate2D() {
+      if (document.hidden) return false;
+      if (uiState.fx.active) return true;
+      if (uiState.swordMode === "3d" && document.hasFocus()) return true;
+      return uiState.mood === "speaking" || uiState.mood === "listening";
+    }
+    function loop(now) {
+      swordRaf = 0;
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastFrame) / 1000));
       lastFrame = now;
-      requestAnimationFrame(loop);
-    })(lastFrame);
+      drawFrame(now, dt);
+      if (shouldAnimate2D()) swordRaf = requestAnimationFrame(loop);
+    }
+    scheduleSwordFrame(true);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) scheduleSwordFrame(true); });
+    window.addEventListener("focus", () => scheduleSwordFrame(true));
 
     // ------------------------------------------------------------ Mode & Split Layout
     function applyModeUi(halted, triggerFx = false) {
@@ -1639,6 +1760,7 @@
     function setMood(m) {
       uiState.mood = m;
       $("rail-line").className = "rail-line" + (uiState.halted && (m === "thinking" || uiState.deep) ? " thinking" : "");
+      if (typeof scheduleSwordFrame === "function" && (m === "speaking" || m === "listening")) scheduleSwordFrame(true);
     }
 
     function setSplitOpen(open) {
@@ -1912,6 +2034,11 @@
         $("inp-phone-url").value = settings["phone.url"] || "";
         uiState.muted = settings["mute"] === "true";
         $("btn-mute").textContent = uiState.muted ? "Unmute" : "Mute";
+        const swordMode = settings["sword.mode"] || "static";
+        uiState.swordMode = swordMode;
+        if ($("sel-sword-mode")) $("sel-sword-mode").value = swordMode;
+        const compactOn = settings["ui.compact"] === "true";
+        document.body.classList.toggle("compact", compactOn);
         uiState.reducedMotion = settings["motion.reduced"] === "true";
         $("chk-reduced-motion").checked = uiState.reducedMotion;
         $("app").classList.toggle("no-motion", uiState.reducedMotion);
@@ -2057,6 +2184,19 @@
     $("btn-viz-demo").addEventListener("click", () => sendAsk("explain black holes visually"));
     $("btn-viz-status").addEventListener("click", () => sendAsk("status"));
     $("btn-toggle-viz").addEventListener("click", () => setSplitOpen(!uiState.splitOpen));
+    $("btn-compact")?.addEventListener("click", async () => {
+      const next = !document.body.classList.contains("compact");
+      document.body.classList.toggle("compact", next);
+      try { await api("settings.set", { key: "ui.compact", value: next ? "true" : "false" }); } catch {}
+      setTimeout(() => { resizeSwordCanvas(); window.Zangetsu3D?.resize(); scheduleSwordFrame(true); }, 120);
+    });
+    $("sel-sword-mode")?.addEventListener("change", async e => {
+      const next = e.target.value;
+      uiState.swordMode = next;
+      try { await api("settings.set", { key: "sword.mode", value: next }); } catch {}
+      refreshSwordStatus();
+      toast(next === "static" ? "Static sword mode (0 WebGL, lowest RAM/CPU)." : next === "transform" ? "One-time transform mode (1.2 s CSS FX)." : "3D interactive mode (loads lazily, pauses when unfocused).");
+    });
     $("btn-close-viz").addEventListener("click", () => setSplitOpen(false));
     $("btn-listen").addEventListener("click", async () => {
       engageShikai();
@@ -2304,29 +2444,38 @@
     setInterval(refreshStatus, 10_000);
   </script>
 
-  <script type="module">
-    import * as THREE from "/vendor/three.module.js";
-    import { GLTFLoader } from "/vendor/GLTFLoader.js";
+  <script>
+    // Lazy 3D loader: Three.js, GLTFLoader, and WebGLRenderer are NEVER imported or created
+    // in Static (default) or One-time transform modes.
+    let _z3dPromise = null;
+    window.ensureZangetsu3D = function () {
+      if (window.Zangetsu3D) return Promise.resolve(window.Zangetsu3D);
+      if (_z3dPromise) return _z3dPromise;
+      _z3dPromise = (async () => {
+        const [{ default: _unused, ...THREE }, { GLTFLoader }] = await Promise.all([
+          import("/vendor/three.module.js"),
+          import("/vendor/GLTFLoader.js"),
+        ]);
+        const canvas = document.getElementById("sword3d");
+        if (!canvas) throw new Error("Missing #sword3d");
 
-    const canvas = document.getElementById("sword3d");
-    if (!canvas) throw new Error("Missing #sword3d");
+        let renderer = null;
+        try {
+          renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, preserveDrawingBuffer: true, powerPreference: "high-performance" });
+        } catch (e) {
+          console.warn("WebGL unavailable — using 2D procedural sword fallback.", e);
+          return null;
+        }
 
-    let renderer = null;
-    try {
-      renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: "high-performance" });
-    } catch (e) {
-      console.warn("WebGL unavailable — using 2D procedural sword fallback.", e);
-    }
+        if (renderer) {
+          renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+          renderer.outputColorSpace = THREE.SRGBColorSpace;
+          renderer.toneMapping = THREE.ACESFilmicToneMapping;
+          renderer.toneMappingExposure = 1.28;
+          renderer.setClearColor(0x000000, 0);
 
-    if (renderer) {
-      renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
-      renderer.outputColorSpace = THREE.SRGBColorSpace;
-      renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.28;
-      renderer.setClearColor(0x000000, 0);
-
-      const scene = new THREE.Scene();
-      const camera = new THREE.PerspectiveCamera(28, 3.2, 0.05, 100);
+          const scene = new THREE.Scene();
+          const camera = new THREE.PerspectiveCamera(28, 3.2, 0.05, 100);
       camera.position.set(0, 0, 10);
 
       // Build a soft procedural studio reflection map (zero external HDRI files needed).
@@ -2664,12 +2813,30 @@
         };
       }
 
-      window.Zangetsu3D = { show, hide, invalidate, pulse, setReduced, resize, setSlotOffset, debugInfo };
+      async function bakePng(slot, url) {
+        const prevVisible = visible;
+        await show(slot, url);
+        renderer.render(scene, camera);
+        const blob = await new Promise((resolve, reject) => {
+          canvas.toBlob(b => b ? resolve(b) : reject(new Error("Could not encode PNG snapshot.")), "image/png");
+        });
+        if (!prevVisible && window.ZangetsuUIState?.swordMode !== "3d") hide();
+        return blob;
+      }
 
-      // Render loop (only renders when a 3D sword is visible).
+      window.Zangetsu3D = { show, hide, invalidate, pulse, setReduced, resize, setSlotOffset, debugInfo, bakePng };
+
+      // Render loop (only renders when a 3D sword is visible, tab is visible, and window is focused).
       let lastMs = performance.now();
+      let raf3d = 0;
+      function shouldRun3D() {
+        return visible && activeEntry && !document.hidden && document.hasFocus();
+      }
+      function kick3D() {
+        if (!raf3d && shouldRun3D()) raf3d = requestAnimationFrame(frame);
+      }
       function frame(nowMs) {
-        requestAnimationFrame(frame);
+        raf3d = 0;
         const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastMs) / 1000));
         lastMs = nowMs;
         if (!visible || !activeEntry) return;
@@ -2710,21 +2877,18 @@
         activeEntry.motes?.update(dt, energy + easeKick * 1.1, t);
 
         renderer.render(scene, camera);
+        if (shouldRun3D()) raf3d = requestAnimationFrame(frame);
       }
-      requestAnimationFrame(frame);
-
-      // Flush any sword load requested before this module finished initializing.
-      if (window._pendingSword3D) {
-        const p = window._pendingSword3D;
-        window._pendingSword3D = null;
-        show(p.slot, p.url).catch(err => {
-          console.error("Failed to load 3D sword:", err);
-          canvas.style.display = "none";
-          document.getElementById("sword-3d-hint")?.classList.remove("show");
-          if (window.ZangetsuUIState) window.ZangetsuUIState.swordStatus[p.slot] = null;
-        });
-      }
-    }
+      document.addEventListener("visibilitychange", kick3D);
+      window.addEventListener("focus", kick3D);
+      const origShow = show;
+      window.Zangetsu3D.show = async (...args) => { await origShow(...args); renderer.render(scene, camera); kick3D(); };
+      return window.Zangetsu3D;
+        }
+        return null;
+      })();
+      return _z3dPromise;
+    };
   </script>
 </body>
 </html>

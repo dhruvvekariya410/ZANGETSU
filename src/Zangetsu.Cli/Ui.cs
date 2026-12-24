@@ -377,6 +377,12 @@ static class UiServer
                     sealedArt = FindSwordMeta("sealed"),
                     shikaiArt = FindSwordMeta("shikai"),
                     bankaiArt = FindSwordMeta("bankai"),
+                    sealedStatic = FindSwordMeta("sealed", "static"),
+                    shikaiStatic = FindSwordMeta("shikai", "static"),
+                    bankaiStatic = FindSwordMeta("bankai", "static"),
+                    sealedModel = FindSwordMeta("sealed", "model"),
+                    shikaiModel = FindSwordMeta("shikai", "model"),
+                    bankaiModel = FindSwordMeta("bankai", "model"),
                 });
                 return;
             }
@@ -675,11 +681,18 @@ static class UiServer
         _ => "image",
     };
 
-    static (string Path, string Ext, string Mime)? FindSwordFile(string slot)
+    static (string Path, string Ext, string Mime)? FindSwordFile(string slot, string? preferKind = null)
     {
         if (!SwordSlots.Contains(slot)) return null;
         var dir = Path.GetFullPath(Paths.In("swords"));
-        foreach (var ext in SwordExts)
+        var exts = preferKind switch
+        {
+            "static" => new[] { ".webp", ".png", ".gif" },
+            "model" => new[] { ".glb" },
+            "image" => new[] { ".webp", ".png", ".gif" },
+            _ => SwordExts,
+        };
+        foreach (var ext in exts)
         {
             var p = Path.Combine(dir, slot + ext);
             if (!File.Exists(p)) continue;
@@ -696,15 +709,16 @@ static class UiServer
         return null;
     }
 
-    static object? FindSwordMeta(string slot) => FindSwordFile(slot) is { } f
+    static object? FindSwordMeta(string slot, string? preferKind = null) => FindSwordFile(slot, preferKind) is { } f
         ? new { file = Path.GetFileName(f.Path), kind = SwordKind(f.Ext), mime = f.Mime }
         : null;
 
-    static void ClearSwordSlot(string slot)
+    static void ClearSwordSlot(string slot, bool keepGlb = false)
     {
         var dir = Path.GetFullPath(Paths.In("swords"));
         foreach (var ext in SwordExts)
         {
+            if (keepGlb && ext == ".glb") continue;
             var p = Path.Combine(dir, slot + ext);
             if (File.Exists(p)) File.Delete(p);
         }
@@ -732,7 +746,8 @@ static class UiServer
     static async Task ServeSword(HttpListenerRequest req, HttpListenerResponse res, CancellationToken stop)
     {
         var slot = (req.QueryString["slot"] ?? "").Trim().ToLowerInvariant();
-        if (FindSwordFile(slot) is not { } f)
+        var prefer = (req.QueryString["kind"] ?? "").Trim().ToLowerInvariant();
+        if (FindSwordFile(slot, string.IsNullOrEmpty(prefer) ? null : prefer) is not { } f)
         {
             await WriteJson(res, 404, new { error = "Custom sword media not installed." });
             return;
@@ -756,6 +771,7 @@ static class UiServer
     static async Task SaveSword(HttpListenerRequest req, HttpListenerResponse res, CancellationToken stop)
     {
         var slot = (req.QueryString["slot"] ?? "").Trim().ToLowerInvariant();
+        var keepGlb = req.QueryString["keepGlb"] == "1";
         if (!SwordSlots.Contains(slot))
         {
             await WriteJson(res, 400, new { error = "Use slot=sealed, shikai, or bankai." });
@@ -787,7 +803,7 @@ static class UiServer
         }
         var dir = Path.GetFullPath(Paths.In("swords"));
         Directory.CreateDirectory(dir);
-        ClearSwordSlot(slot);
+        ClearSwordSlot(slot, keepGlb: keepGlb && ext != ".glb");
         var targetName = slot + ext;
         await File.WriteAllBytesAsync(Path.Combine(dir, targetName), data, stop);
         await WriteJson(res, 200, new { ok = true, slot, file = targetName, kind = SwordKind(ext), bytes = data.Length });
