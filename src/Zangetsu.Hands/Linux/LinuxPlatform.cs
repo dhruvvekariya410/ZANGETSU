@@ -119,12 +119,38 @@ public static class Match
 public static class Desk
 {
     public static HashSet<uint> Own { get; } = [(uint)Environment.ProcessId];
+    static nint _lastExternalHandle;
+    static readonly object _focusGate = new();
     static readonly Dictionary<string, string> Pretty = new(StringComparer.OrdinalIgnoreCase)
     {
         ["google-chrome"] = "Google Chrome", ["chrome"] = "Google Chrome", ["firefox"] = "Firefox", ["brave-browser"] = "Brave",
         ["code"] = "Visual Studio Code", ["nautilus"] = "Files", ["gnome-terminal-server"] = "Terminal", ["kgx"] = "Console",
         ["vlc"] = "VLC", ["obs"] = "OBS Studio", ["blender"] = "Blender", ["spotify"] = "Spotify", ["discord"] = "Discord",
     };
+
+    public static bool IsOwn(Win32Window? w)
+    {
+        if (w == null) return false;
+        if (w.Pid != 0 && Own.Contains(w.Pid)) return true;
+        if (w.App.Equals("zangetsu", StringComparison.OrdinalIgnoreCase) ||
+            w.App.Equals("zangetsu-app", StringComparison.OrdinalIgnoreCase) ||
+            w.App.Equals("zangetsu-pointer", StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (w.Title.Equals("ZANGETSU", StringComparison.Ordinal) ||
+            w.Title.Equals("ZANGETSU AI Cursor", StringComparison.Ordinal) ||
+            w.Title.StartsWith("ZANGETSU —", StringComparison.Ordinal) ||
+            w.Title.StartsWith("ZANGETSU ·", StringComparison.Ordinal))
+            return true;
+        return false;
+    }
+
+    public static void RememberFocus(Win32Window? w)
+    {
+        if (w == null || w.Handle == 0 || IsOwn(w)) return;
+        lock (_focusGate) _lastExternalHandle = w.Handle;
+    }
+
+    public static nint LastExternalHandle { get { lock (_focusGate) return _lastExternalHandle; } }
 
     public static List<Win32Window> All()
     {
@@ -139,7 +165,9 @@ public static class Desk
             uint.TryParse(parts[2], out var pid);
             var cls = parts[3].Split('.').FirstOrDefault() ?? "";
             var title = parts[4].Trim();
-            list.Add(new((nint)id, title, cls, ProcExe(pid), pid, false));
+            var exe = ProcExe(pid);
+            var app = cls.Equals("Zangetsu", StringComparison.OrdinalIgnoreCase) ? "Zangetsu" : cls;
+            list.Add(new((nint)id, title, app, exe, pid, false));
         }
         return list;
     }
@@ -158,11 +186,15 @@ public static class Desk
         if (PlatformInfo.HasTool("xdotool") && uint.TryParse(PlatformInfo.Run("xdotool", ["getwindowpid", h.ToString()]).Out, out var parsed)) pid = parsed;
         var exe = ProcExe(pid);
         var app = exe != null ? Path.GetFileNameWithoutExtension(exe) : "";
-        if (app.Length == 0 && PlatformInfo.HasTool("xprop"))
+        if (PlatformInfo.HasTool("xprop"))
         {
             var cls = PlatformInfo.Run("xprop", ["-id", h.ToString(), "WM_CLASS"]).Out;
             var q = cls.Split('"');
-            if (q.Length >= 2) app = q[1];
+            if (q.Length >= 2)
+            {
+                if (cls.Contains("Zangetsu", StringComparison.OrdinalIgnoreCase)) app = "Zangetsu";
+                else if (app.Length == 0) app = q[1];
+            }
         }
         return new(h, title, app, exe, pid, false);
     }
@@ -171,13 +203,20 @@ public static class Desk
     {
         if (!PlatformInfo.IsX11 || !PlatformInfo.HasTool("xdotool")) return null;
         var (code, outId, _) = PlatformInfo.Run("xdotool", ["getactivewindow"]);
-        return code == 0 && long.TryParse(outId, out var id) && id != 0 ? Of((nint)id) : null;
+        if (code != 0 || !long.TryParse(outId, out var id) || id == 0) return null;
+        var w = Of((nint)id);
+        RememberFocus(w);
+        return w;
     }
 
     public static Win32Window? Working()
     {
-        var all = All().Where(w => !Own.Contains(w.Pid) && w.Title.Length > 0).ToList();
-        return Front() is { } f && !Own.Contains(f.Pid) ? f : all.FirstOrDefault();
+        var front = Front();
+        if (front != null && !IsOwn(front)) return front;
+        var all = All().Where(w => !IsOwn(w) && w.Title.Length > 0).ToList();
+        var last = LastExternalHandle;
+        if (last != 0 && all.FirstOrDefault(w => w.Handle == last) is { } match) return match;
+        return all.FirstOrDefault();
     }
 
     public static string Name(Win32Window w) =>
@@ -186,7 +225,7 @@ public static class Desk
     public static Win32Window? Find(string app)
     {
         var q = Match.Norm(app);
-        return All().Select(w => (w, s: Math.Max(Match.Score(q, Name(w)), Match.Score(q, w.Title)))).Where(x => x.s >= .72).OrderByDescending(x => x.s).FirstOrDefault().w;
+        return All().Where(w => !IsOwn(w)).Select(w => (w, s: Math.Max(Match.Score(q, Name(w)), Match.Score(q, w.Title)))).Where(x => x.s >= .72).OrderByDescending(x => x.s).FirstOrDefault().w;
     }
 
     public static Task<bool> Focus(nint h, CancellationToken c = default) =>
@@ -229,7 +268,7 @@ public sealed class Eyes
             _recording = AnyProcess(Recorders);
             _downloading = Downloading();
         }
-        var act = f != null && Desk.Own.Contains(f.Pid)
+        var act = f != null && Desk.IsOwn(f)
             ? new Zangetsu.Core.Mind.Activity(_was, .3, "ZANGETSU is in front", w)
             : ActivityReader.Read(w, projectWords, Idle);
         if (act.Kind != _was) { _was = act.Kind; _since = now; }

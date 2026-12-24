@@ -137,4 +137,28 @@ public class ServiceTests : IDisposable
     }
 
     [Fact] public async Task Capacity_is_answered_by_planning() { await Ask("new video: building a local agent, Monday"); var n = k.Work.All().Count; var r = await Ask("can I take a sponsorship due tomorrow"); Assert.DoesNotContain("Yes", r.Text); Assert.Equal(n, k.Work.All().Count); Assert.StartsWith("Yes", (await Ask("can I take a sponsorship due January 20")).Text); }
+
+    [Fact] public async Task Shikai_standby_allows_chat_memory_and_tasks_while_blocking_desktop_control()
+    {
+        k.Guardian.EmergencyStop("startup");
+        Assert.True(k.Guardian.Halted);
+
+        _mind.Say("I can answer questions in Shikai mode.");
+        var reply = await Ask("how many videos do I have planned this week");
+        Assert.NotEqual("Stopped.", reply.Text);
+        Assert.Contains("Shikai", reply.Text);
+
+        var mem = await k.Assistant.Act("memory.write", new { w = "gpu", y = "choice", v = "920M" }, "Remember GPU", "test", _ => Task.FromResult(new Outcome(true, "Saved.", true)), "en", Origin.Model);
+        Assert.True(mem.Ok);
+        var task = await k.Assistant.Act("task.write", new { title = "Draft script" }, "Add task", "test", _ => Task.FromResult(new Outcome(true, "Added.", true)), "en", Origin.Model);
+        Assert.True(task.Ok);
+
+        var click = await k.Assistant.Act("input.act", new { app = "Chrome", press = "Play" }, "Click Play", "test", _ => Task.FromResult(new Outcome(true, "Clicked.", true)), "en", Origin.Model);
+        Assert.False(click.Ok);
+        Assert.Contains("SHIKAI", click.Text);
+
+        var launch = await k.Assistant.Act("app.launch", new { app = "Chrome" }, "Open Chrome", "test", _ => Task.FromResult(new Outcome(true, "Opened.", true)), "en", Origin.Model);
+        Assert.False(launch.Ok);
+        Assert.Contains("SHIKAI", launch.Text);
+    }
 }

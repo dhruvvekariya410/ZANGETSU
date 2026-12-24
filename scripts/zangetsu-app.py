@@ -32,8 +32,27 @@ def is_listening(port: int) -> bool:
         return False
 
 
+def focus_existing() -> bool:
+    for cmd in (["xdotool", "search", "--class", "Zangetsu"],):
+        try:
+            out = subprocess.check_output(cmd, stderr=subprocess.DEVNULL, text=True).strip().splitlines()
+            if out:
+                subprocess.run(["xdotool", "windowactivate", out[0]], stderr=subprocess.DEVNULL, check=False)
+                return True
+        except Exception:
+            pass
+    try:
+        out = subprocess.check_output(["wmctrl", "-lx"], stderr=subprocess.DEVNULL, text=True)
+        if "Zangetsu." in out or "\tZANGETSU" in out or " ZANGETSU\n" in out:
+            subprocess.run(["wmctrl", "-xa", "Zangetsu"], stderr=subprocess.DEVNULL, check=False)
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def ensure_bridge():
-    """Start ZangetsuCore + local bridge in safe SHIKAI standby if not already running."""
+    """Start ZangetsuCore + local bridge if not already running (preserving mode if alive)."""
     if is_listening(PORT):
         return None
     env = os.environ.copy()
@@ -50,7 +69,7 @@ def ensure_bridge():
     log_path = Path("/tmp/zangetsu-ui.log")
     log_f = open(log_path, "ab")
     proc = subprocess.Popen(
-        [str(cli), "ui", "--standby", f"port={PORT}"],
+        [str(cli), "ui", f"port={PORT}"],
         cwd=ROOT,
         env=env,
         stdout=log_f,
@@ -66,7 +85,23 @@ def ensure_bridge():
     return proc
 
 
+def register_own_pid():
+    cli = ROOT / "dist" / "app" / "zangetsu-cli"
+    if cli.exists():
+        try:
+            subprocess.Popen(
+                [str(cli), "own.register", f"pid={os.getpid()}"],
+                cwd=ROOT,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except Exception:
+            pass
+
+
 def main() -> int:
+    if os.environ.get("ZANGETSU_NO_FOCUS_EXISTING") != "1" and focus_existing():
+        return 0
     try:
         import gi
         gi.require_version("Gtk", "3.0")
@@ -80,6 +115,7 @@ def main() -> int:
         return 3
 
     ensure_bridge()
+    register_own_pid()
 
     # Keep Ctrl+C working cleanly from a terminal.
     signal.signal(signal.SIGINT, signal.SIG_DFL)

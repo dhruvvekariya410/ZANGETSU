@@ -24,7 +24,7 @@ public sealed partial class Assistant(Kernel k)
     string Sir => k.Settings.Get("address", "sir");
 
     /// <summary>Stops thinking and speaking at once. Used by "stop", barge-in and the emergency key.</summary>
-    public void Interrupt() { _run.Cancel(); k.Voice?.Hush(); k.Core("cut"); }
+    public void Interrupt() { try { _run.Cancel(); } catch (ObjectDisposedException) { } k.Voice?.Hush(); k.Core("cut"); }
 
     public async Task<Reply> Ask(string text, string via = "typed", bool speak = true, CancellationToken outer = default)
     {
@@ -42,7 +42,7 @@ public sealed partial class Assistant(Kernel k)
         try
         {
             _via = via;
-            _run = CancellationTokenSource.CreateLinkedTokenSource(outer, k.Guardian.Stop); k.Mood("thinking"); k.TalkingUntil = k.Clock.Now.AddMinutes(10);
+            Interlocked.Exchange(ref _run, CancellationTokenSource.CreateLinkedTokenSource(outer, k.Guardian.Stop)); k.Mood("thinking"); k.TalkingUntil = k.Clock.Now.AddMinutes(10);
             try { r = many != null ? await Steps(null, many, 0, lang, _run.Token) : i != null ? await Fast(i, text, _run.Token) : await Deep(text, lang, _run.Token); }
             catch (OperationCanceledException) { if (i == null && many == null) _cut = text; r = new(L(lang, "Stopped.", "Ruk gaya.", "रुक गया।"), null, lang); }
             catch (Exception e) when (e is InvalidOperationException or HttpRequestException or TimeoutException or ArgumentException or UnauthorizedAccessException or IOException) { Log.Error("ask", e); r = new(Plainly(e, lang), Note(Plainly(e, lang), "warn"), lang); k.Sound("error"); }

@@ -31,6 +31,7 @@ public sealed class Host : IDisposable
     {
         k = kernel; k.Local.Suspend(null);
         k.On("hello", Hello); k.On("awake", _ => { Greet(); return Done; });
+        k.On("own.register", a => { if (a.Num("pid") is > 0 and var pid) Desk.Own.Add((uint)pid); return Done; });
         k.On("ask", async a => await k.Assistant.Ask(a.Str("text") ?? throw new ArgumentException("Say what you need."), a.Str("via") ?? "typed", a.Bool("speak") != false));
         k.On("listen", async _ => { if (k.Voice == null) { k.Show(new("notice", [new Notice("Voice isn't running. Type with Ctrl+Alt+Space, or Ctrl+Alt+I if that one is taken.", "quiet")], null, 5)); return null; } await k.Voice.Listen(); return null; });
         k.On("dismissed", _ => { k.Voice?.Hush(); k.Keeper.Dismiss(); return Done; });
@@ -147,7 +148,7 @@ public sealed class Host : IDisposable
 
     Task<object?> Hello(JsonElement a)
     {
-        if (a.Str("role") == "shell") { Desk.Own.Add((uint)a.Num("pid")!); _hidden = false; }
+        if (a.Str("role") is "shell" or "app" && a.Num("pid") is > 0 and var pid) { Desk.Own.Add((uint)pid); _hidden = false; }
         if (a.Str("role") == "shell") Setup(); var animate = k.Settings.Get("startup.sequence", "full"); var quiet = k.Attention.Mode(k.Presence).Mode is not (Quiet.None or Quiet.Break);
         var wake = a.Bool("first") == true && animate != "off" && !quiet && !_greeted; if (a.Bool("first") == true && !wake && a.Str("role") == "shell") _ = Task.Delay(900).ContinueWith(_ => Greet());
         return Task.FromResult<object?>(new { still = k.Settings.Flag("motion.reduced"), eye = k.Settings.Get("eye", "sharingan"), volume = new { @interface = k.Settings.Number("volume.interface", .7), startup = k.Settings.Number("volume.startup", .8) }, mute = k.Settings.Flag("mute"), wake, sharingan = k.Assistant.Mangekyo });

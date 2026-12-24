@@ -163,6 +163,13 @@ PY
   fi
 fi
 
+# Fetch local VAD + wake-word ("Zangetsu") models so voice can start on a clean install.
+if [ "${ZANGETSU_SKIP_MODEL_DOWNLOAD:-0}" != "1" ] && [ -x "$ROOT/scripts/get-models.sh" -o -f "$ROOT/scripts/get-models.sh" ]; then
+  chmod +x "$ROOT/scripts/get-models.sh" 2>/dev/null || true
+  echo "Checking local VAD & wake-word models (small)..."
+  bash "$ROOT/scripts/get-models.sh" small || echo "Warning: could not download voice models (check internet); run ./scripts/get-models.sh small later."
+fi
+
 echo "ZANGETSU desktop app installed! Launch it from your app menu, Desktop icon, 'zangetsu', or $ROOT/ui.sh"
-echo "Install native window + full BANKAI X11 cursor, OCR & notifications with:"
-echo "  sudo apt install -y xdotool wmctrl scrot tesseract-ocr python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 python3-cairo libnotify-bin unzip"
+echo "Install required X11 control, fast vision, accessibility, audio & native window packages with:"
+echo "  sudo apt install -y xdotool wmctrl maim scrot imagemagick tesseract-ocr python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 python3-cairo python3-mss python3-pil python3-xlib python3-pyatspi gir1.2-atspi-2.0 pulseaudio-utils libnotify-bin unzip"

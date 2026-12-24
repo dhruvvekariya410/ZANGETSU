@@ -51,5 +51,31 @@ public sealed class LinuxDesktopTests
             HandsService.InputArmed = prev;
         }
     }
+
+    [Fact]
+    public void Own_window_detection_excludes_zangetsu_windows_and_remembers_last_external()
+    {
+        Desk.Own.Add(99991);
+        try
+        {
+            Assert.True(Desk.IsOwn(new((nint)101, "Some Title", "python3", null, 99991, false)));
+            Assert.True(Desk.IsOwn(new((nint)102, "Anything", "Zangetsu", null, 12345, false)));
+            Assert.True(Desk.IsOwn(new((nint)103, "ZANGETSU", "python3.12", null, 12346, false)));
+            Assert.True(Desk.IsOwn(new((nint)104, "ZANGETSU AI Cursor", "python3", null, 12347, false)));
+
+            var chrome = new Win32Window((nint)201, "YouTube - Google Chrome", "google-chrome", "/usr/bin/google-chrome", 55555, false);
+            Assert.False(Desk.IsOwn(chrome));
+            Desk.RememberFocus(chrome);
+            Assert.Equal((nint)201, Desk.LastExternalHandle);
+
+            var ownWin = new Win32Window((nint)202, "ZANGETSU", "Zangetsu", "/usr/bin/python3", 99991, false);
+            Desk.RememberFocus(ownWin);
+            Assert.Equal((nint)201, Desk.LastExternalHandle);
+        }
+        finally
+        {
+            Desk.Own.Remove(99991);
+        }
+    }
 }
 #endif

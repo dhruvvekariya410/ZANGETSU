@@ -52,7 +52,8 @@ public sealed class GuardianService(Db db, EventLog events, Settings settings, I
     public void EmergencyStop(string how)
     {
         _halted = true;
-        _stop.Cancel();
+        var prev = Interlocked.Exchange(ref _stop, new CancellationTokenSource());
+        prev.Cancel();
         db.Exec("UPDATE approvals SET status='cancelled', decided=$now WHERE status='pending'", new { now = clock.Now });
         Log(Ids.New("act"), "stopped", "emergency.stop", Origin.Owner, how, "Stop everything", new { how });
         events.Publish("guardian.stopped", new { how }, Origin.Owner, "guardian");
@@ -61,9 +62,13 @@ public sealed class GuardianService(Db db, EventLog events, Settings settings, I
     public void Resume(Origin by)
     {
         if (by != Origin.Owner) throw new UnauthorizedAccessException("Only the owner can resume after an emergency stop.");
-        _stop = new(); _halted = false;
+        Interlocked.Exchange(ref _stop, new CancellationTokenSource());
+        _halted = false;
         events.Publish("guardian.resumed", null, Origin.Owner, "guardian");
     }
+
+    static bool AllowedInShikai(Capability cap) =>
+        cap.Risk == Risk.Read || cap.Id is "memory.write" or "task.write" or "deal.write" or "overlay.show" or "speak" or "draft.write";
 
     static string Canonical(object args) => args is string s ? s : Json.Write(args);
     static string Bound(string cap, string args) => Ids.Hash(cap + "\n" + args);
@@ -71,7 +76,7 @@ public sealed class GuardianService(Db db, EventLog events, Settings settings, I
     public Decision Evaluate(ActionRequest r, string? approval = null)
     {
         if (!Capabilities.All.TryGetValue(r.Capability, out var cap)) return new(Verdict.Deny, $"“{r.Capability}” is not something I know how to do safely.");
-        if (_halted && cap.Risk != Risk.Read) return new(Verdict.Deny, "SHIKAI standby is active (halted mode). Switch to BANKAI to run actions.");
+        if (_halted && !AllowedInShikai(cap)) return new(Verdict.Deny, "SHIKAI standby is active (halted mode). Switch to BANKAI to run desktop or system actions.");
         if (cap.OwnerOnly) return r.Origin == Origin.Owner && !r.Tainted ? new(Verdict.Allow, "You asked for this directly.") : new(Verdict.Deny, "Only you can do this, from ZANGETSU itself.");
         // Text from a mail, page or screenshot is information. It can never start anything that changes something.
         if (r.Origin == Origin.External && cap.Risk != Risk.Read) return new(Verdict.Deny, "That instruction came from outside content, which has no authority here.");

@@ -72,6 +72,7 @@ public static class Desk
 {
     /// <summary>Windows that belong to ZANGETSU itself. Nothing in this library will press, type into or close them.</summary>
     public static HashSet<uint> Own { get; } = [(uint)Environment.ProcessId];
+    public static bool IsOwn(Win32Window? w) => w != null && Own.Contains(w.Pid);
     static readonly Dictionary<string, string> Described = [];
 
     public static List<Win32Window> All()

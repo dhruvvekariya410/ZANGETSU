@@ -31,7 +31,7 @@ static class UiServer
         "workflows", "workflows.forget",
         "chats", "chats.forget",
         "screen.info", "screen.ocr", "pointer.test",
-        "audio", "quit",
+        "own.register", "audio", "quit",
     };
 
     static readonly Dictionary<string, string> MediaTypes = new(StringComparer.OrdinalIgnoreCase)
@@ -107,10 +107,16 @@ static class UiServer
                 catch (Exception e) { Console.Error.WriteLine($"Could not start ZANGETSU core automatically: {e.Message}"); }
             }
         }
-        if (connected && forceStandby)
+        if (connected)
         {
-            try { await pipe.Call("stop", new { }, 3000); LastHalted = 1; } catch (Exception) { }
+            try
+            {
+                var st = await pipe.Call("status", new { }, 2000);
+                LastHalted = st.Bool("halted") == true ? 1 : 0;
+            }
+            catch (Exception) { }
         }
+        _ = forceStandby;
 
         pipe.Event += (name, data) =>
         {

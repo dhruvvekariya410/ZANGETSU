@@ -68,13 +68,15 @@ case "$ACTION" in
     if ensure_core; then
       OUT="$("$ROOT/dist/app/zangetsu-cli" stop 2>&1 || true)"
       echo "  mode -> $OUT" >>"$LOG"
-      if echo "$OUT" | grep -qi "BANKAI"; then
+      if echo "$OUT" | grep -qiE "^SHIKAI|standby: ON|halted mode"; then
+        notify "ZANGETSU · SHIKAI" "Standby mode active (actions paused)."
+      elif echo "$OUT" | grep -qi "BANKAI"; then
         notify "ZANGETSU · BANKAI" "Full active mode unleashed!"
       else
-        notify "ZANGETSU · SHIKAI" "Standby mode active (actions paused)."
+        notify "ZANGETSU" "${OUT:-Mode toggled.}"
       fi
     else
-      notify "ZANGETSU" "Core isn't running — press Shift+Ctrl+Alt+O first."
+      notify "ZANGETSU" "Core isn't running — press Super+Alt+O first."
     fi
     ;;
   *)

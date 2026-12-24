@@ -105,6 +105,7 @@ public sealed class LinuxPointerOverlay : IDisposable
             psi.ArgumentList.Add(script);
             var p = Process.Start(psi);
             if (p == null) return false;
+            Desk.Own.Add((uint)p.Id);
             _proc = p;
             _stdin = p.StandardInput;
             _stdin.WriteLine(Json.Write(new { op = "mode", bankai = _bankai }));
