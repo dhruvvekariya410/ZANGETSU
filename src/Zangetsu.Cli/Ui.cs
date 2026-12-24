@@ -71,11 +71,13 @@ static class UiServer
         var port = 3737;
         var openBrowser = false;
         var autoCore = true;
+        var forceStandby = false;
         foreach (var a in args)
         {
             if (a.StartsWith("port=", StringComparison.OrdinalIgnoreCase) && int.TryParse(a[5..], out var p) && p is >= 1024 and <= 65535) port = p;
             else if (a is "--open" or "-o") openBrowser = true;
             else if (a == "--no-core") autoCore = false;
+            else if (a == "--standby") forceStandby = true;
         }
 
         var token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
@@ -104,6 +106,10 @@ static class UiServer
                 }
                 catch (Exception e) { Console.Error.WriteLine($"Could not start ZANGETSU core automatically: {e.Message}"); }
             }
+        }
+        if (connected && forceStandby)
+        {
+            try { await pipe.Call("stop", new { }, 3000); LastHalted = 1; } catch (Exception) { }
         }
 
         pipe.Event += (name, data) =>

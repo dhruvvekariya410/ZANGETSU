@@ -588,20 +588,26 @@
       <div class="grid-2" id="providers-grid"></div>
       <div class="card">
         <div class="row between">
-          <strong>Voice Provider &amp; Echo Protection</strong>
+          <strong>Voice Provider, Live Model &amp; Permanent Listening</strong>
           <span class="muted mono" id="voice-live-info" style="font-size:11px;">local</span>
         </div>
         <div class="row">
           <select id="sel-voice-provider">
-            <option value="gemini">Gemini Live (gemini-4-live / gemini-live-1)</option>
+            <option value="gemini">Gemini Live (free tier native audio)</option>
             <option value="local">Local only (Whisper + Kokoro / espeak-ng)</option>
           </select>
-          <input type="text" id="inp-gemini-voice" placeholder="Gemini voice (e.g. Charon)" style="width:180px;" />
-          <button id="btn-save-voice">Save voice</button>
+          <select id="sel-voice-model" title="Live voice model">
+            <option value="gemini-live-1">gemini-live-1 (Recommended · free · 70+ langs · best tools)</option>
+            <option value="gemini-4-live">gemini-4-live (free · fast English)</option>
+          </select>
+          <input type="text" id="inp-gemini-voice" placeholder="Gemini voice (e.g. Charon)" style="width:155px;" />
+          <button id="btn-save-voice" class="primary">Save voice</button>
         </div>
         <div class="row" style="margin-top:6px;">
-          <label class="sw"><input type="checkbox" id="chk-suppress-echo" checked /> Suppress speaker echo (mute mic while speaking)</label>
-          <label class="sw"><input type="checkbox" id="chk-headphones" /> Using headphones (allow barge-in)</label>
+          <label class="sw"><input type="checkbox" id="chk-always-listen" checked /> Always listen permanently (mic stays on)</label>
+          <label class="sw"><input type="checkbox" id="chk-suppress-echo" checked /> Suppress speaker echo</label>
+          <label class="sw"><input type="checkbox" id="chk-headphones" /> Using headphones (barge-in)</label>
+          <label class="sw"><input type="checkbox" id="chk-auto-brief" /> Auto-show daily briefing</label>
         </div>
       </div>
     </section>
@@ -712,6 +718,18 @@
       </div>
 
       <!-- Easy Connect Wizards -->
+      <div class="card" style="padding:10px 12px;">
+        <div class="row between">
+          <strong>Quick Connect Checklist</strong>
+          <div class="row" style="gap:6px;">
+            <span class="badge" id="qc-gemini">Gemini: checking…</span>
+            <span class="badge" id="qc-google">Google: checking…</span>
+            <span class="badge" id="qc-github">GitHub: checking…</span>
+            <button onclick="document.querySelector('[data-tab=ai]').click()">API Keys →</button>
+          </div>
+        </div>
+      </div>
+
       <div class="grid-2">
         <div class="card">
           <div class="row between">
@@ -720,12 +738,14 @@
           </div>
           <ol class="step-list">
             <li>Open <a href="https://console.cloud.google.com/apis/library" target="_blank" rel="noopener noreferrer">Google API Library</a> and enable Gmail, Calendar, Drive, Sheets, and YouTube Data API v3.</li>
-            <li>In <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer">Credentials</a>, create an <strong>OAuth Client ID → Desktop app</strong>.</li>
-            <li>Paste Client ID &amp; Secret below, save, then click <strong>Sign in with Google</strong>.</li>
+            <li>In <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer">Credentials</a>, create <strong>OAuth Client ID → Desktop app</strong> and download its JSON.</li>
+            <li>Click <strong>Import Google JSON</strong> below (fastest!), then click <strong>Sign in with Google</strong>.</li>
           </ol>
           <div class="row">
-            <input type="password" id="inp-google-client" placeholder="Google OAuth Client ID" style="flex:1;min-width:155px;" autocomplete="new-password" />
-            <input type="password" id="inp-google-secret" placeholder="Client Secret (optional)" style="flex:1;min-width:155px;" autocomplete="new-password" />
+            <input type="file" id="file-google-json" accept=".json,application/json" style="display:none;" />
+            <button id="btn-google-import" class="good" onclick="$('file-google-json').click()">Import Google JSON</button>
+            <input type="password" id="inp-google-client" placeholder="or paste Client ID" style="flex:1;min-width:130px;" autocomplete="new-password" />
+            <input type="password" id="inp-google-secret" placeholder="Client Secret" style="flex:1;min-width:120px;" autocomplete="new-password" />
           </div>
           <div class="row">
             <label class="sw"><input type="checkbox" id="chk-google-drafts" /> Gmail reply drafts</label>
@@ -1616,6 +1636,11 @@
       setTimeout(() => { resizeSwordCanvas(); window.Zangetsu3D?.resize(); }, 480);
     }
 
+    const streamState = {
+      owner: { el: null, turn: -1 },
+      zangetsu: { el: null, turn: -1 },
+    };
+
     function appendMsg(cls, text, meta = "") {
       const box = $("transcript");
       const div = document.createElement("div");
@@ -1629,6 +1654,38 @@
       }
       box.appendChild(div);
       box.scrollTop = box.scrollHeight;
+      return div;
+    }
+
+    // Updates the current streaming voice turn in place so each word doesn't spawn a new chat bubble.
+    function upsertStreamMsg(who, text, turn, isFinal) {
+      const key = who === "owner" ? "owner" : "zangetsu";
+      const slot = streamState[key];
+      const box = $("transcript");
+      const hasTurn = Number.isInteger(turn);
+      const isNew = !slot.el || !slot.el.isConnected || (hasTurn && slot.turn !== turn);
+
+      // If no turn number is provided (older core), merge cumulative prefix updates into the same active bubble.
+      const prevText = slot.el?.dataset.rawText || "";
+      const continuesPrev = !hasTurn && slot.el && slot.el.isConnected && (
+        text.startsWith(prevText) || prevText.startsWith(text)
+      );
+
+      if (isNew && !continuesPrev) {
+        slot.el = appendMsg(key, text, isFinal ? "voice" : "voice · live");
+        slot.turn = hasTurn ? turn : -1;
+      } else {
+        slot.el.childNodes[0].textContent = text;
+        const metaEl = slot.el.querySelector(".msg-meta");
+        if (metaEl) metaEl.textContent = isFinal ? "voice" : "voice · live";
+      }
+      slot.el.dataset.rawText = text;
+      box.scrollTop = box.scrollHeight;
+
+      if (isFinal) {
+        slot.el = null;
+        slot.turn = -1;
+      }
     }
 
     // ------------------------------------------------------------ Scene Renderer (All 11 Parts)
@@ -1735,6 +1792,13 @@
         uiState.lastAutonomy = s.autonomy || "balanced";
         applyModeUi(!!s.halted, false);
         $("ram-label").textContent = `${s.memoryMb ?? "--"} MB`;
+        if (s.voice) {
+          const always = !!s.voice.alwaysListen;
+          const micOn = !!s.voice.microphone;
+          $("btn-listen").textContent = micOn && always ? "Mic: ON" : micOn ? "Listening" : "Listen";
+          $("btn-listen").classList.toggle("good", micOn && always);
+          $("btn-listen").classList.toggle("primary", !always || !micOn);
+        }
         if (s.platform) {
           $("plat-badge").textContent = `${s.platform.os} · ${s.platform.session}`;
           $("secrets-badge").textContent = `secrets: ${s.platform.secretsBackend}`;
@@ -1803,10 +1867,18 @@
         $("chk-cloud-private").checked = settings["cloud.private"] === "true";
         $("inp-day-cap").value = settings["cloud.day"] || "200";
         $("sel-voice-provider").value = settings["voice.provider"] || "gemini";
+        $("sel-voice-model").value = settings["voice.model"] || "gemini-live-1";
         $("inp-gemini-voice").value = settings["voice.gemini"] || "Charon";
+        $("chk-always-listen").checked = settings["voice.always"] !== "false";
         $("chk-suppress-echo").checked = settings["voice.suppressEcho"] !== "false";
         $("chk-headphones").checked = settings["voice.headphones"] === "true";
-        $("voice-live-info").textContent = ai.voice === "gemini" ? "Gemini key saved" : "local fallback";
+        $("chk-auto-brief").checked = settings["brief.auto"] === "true";
+        $("voice-live-info").textContent = ai.voice === "gemini" ? `Gemini key saved · ${settings["voice.model"] || "gemini-live-1"}` : "local fallback";
+        if ($("qc-gemini")) {
+          const hasG = (ai.providers || []).some(p => p.id === "gemini" && p.key);
+          $("qc-gemini").textContent = hasG ? "Gemini: ready" : "Gemini: add key";
+          $("qc-gemini").className = "badge " + (hasG ? "ok" : "warn");
+        }
         $("sel-autonomy").value = (settings["autonomy"] || "balanced").toLowerCase();
         $("chk-google-drafts").checked = settings["google.drafts"] === "true";
         $("chk-sheets-sp").checked = settings["sheets.sponsorships"] === "true";
@@ -1855,7 +1927,7 @@
       refreshSwordStatus();
       loadScreenInfo();
       try {
-        const [conns, usage, settings] = await Promise.all([api("connectors"), api("usage"), api("settings")]);
+        const [conns, usage, settings, ai] = await Promise.all([api("connectors"), api("usage"), api("settings"), api("ai")]);
         $("chk-google-drafts").checked = settings["google.drafts"] === "true";
         $("chk-sheets-sp").checked = settings["sheets.sponsorships"] === "true";
         $("chk-mcp").checked = settings["mcp"] === "true";
@@ -1873,6 +1945,20 @@
         const gh = list.find(c => c.id === "github");
         $("github-badge").textContent = gh ? gh.state : "unconfigured";
         $("github-badge").className = "badge " + (gh && (gh.state === "connected" || gh.state === "ok") ? "ok" : gh?.state === "broken" ? "err" : "");
+        if ($("qc-gemini")) {
+          const hasG = (ai?.providers || []).some(p => p.id === "gemini" && p.key);
+          $("qc-gemini").textContent = hasG ? "Gemini: ready" : "Gemini: add key";
+          $("qc-gemini").className = "badge " + (hasG ? "ok" : "warn");
+        }
+        if ($("qc-google")) {
+          $("qc-google").textContent = `Google: ${gOk}/5`;
+          $("qc-google").className = "badge " + (gOk > 0 ? "ok" : "");
+        }
+        if ($("qc-github")) {
+          const ghOk = gh && (gh.state === "connected" || gh.state === "ok");
+          $("qc-github").textContent = ghOk ? "GitHub: ready" : "GitHub: off";
+          $("qc-github").className = "badge " + (ghOk ? "ok" : "");
+        }
         const ph = list.find(c => c.id === "phone");
         $("phone-badge").textContent = ph ? ph.state : "unpaired";
         $("phone-badge").className = "badge " + (ph && (ph.state === "connected" || ph.state === "ok") ? "ok" : "");
@@ -1964,7 +2050,6 @@
         const nowHalted = !!res?.halted;
         if (!nowHalted) uiState.engaged = true;
         applyModeUi(nowHalted, true);
-        setTimeout(loadLastScene, 160);
         toast(nowHalted ? "SHIKAI Standby (halted mode)" : "BANKAI — Tensa Zangetsu unleashed!");
       } catch (e) { toast(e.message, true); }
     }
@@ -2009,11 +2094,29 @@
     $("btn-save-voice").addEventListener("click", async () => {
       try {
         await api("settings.set", { key: "voice.provider", value: $("sel-voice-provider").value });
+        await api("settings.set", { key: "voice.model", value: $("sel-voice-model").value });
         await api("settings.set", { key: "voice.gemini", value: $("inp-gemini-voice").value.trim() || "Charon" });
+        await api("settings.set", { key: "voice.always", value: $("chk-always-listen").checked ? "true" : "false" });
         await api("settings.set", { key: "voice.suppressEcho", value: $("chk-suppress-echo").checked ? "true" : "false" });
         await api("settings.set", { key: "voice.headphones", value: $("chk-headphones").checked ? "true" : "false" });
-        toast("Voice settings saved.");
+        await api("settings.set", { key: "brief.auto", value: $("chk-auto-brief").checked ? "true" : "false" });
+        toast("Voice & listening settings saved."); loadSettingsAndAi(); refreshStatus();
       } catch (e) { toast(e.message, true); }
+    });
+    $("file-google-json").addEventListener("change", async e => {
+      const f = e.target.files[0]; e.target.value = "";
+      if (!f) return;
+      try {
+        const raw = JSON.parse(await f.text());
+        const cfg = raw.installed || raw.web || raw;
+        const cid = (cfg.client_id || "").trim();
+        const sec = (cfg.client_secret || "").trim();
+        if (!cid) throw new Error("No client_id found in that JSON file.");
+        await api("secret.set", { name: "google.client", value: cid });
+        if (sec) await api("secret.set", { name: "google.secret", value: sec });
+        $("google-msg").textContent = "Imported & encrypted locally! Click Sign in with Google.";
+        playCue("done"); toast("Google OAuth JSON imported."); loadSystem();
+      } catch (err) { $("google-msg").textContent = "Import failed: " + err.message; toast(err.message, true); }
     });
     $("btn-sync-connectors").addEventListener("click", async () => { try { toast("Syncing apps…"); await api("connectors.sync"); toast("All apps synced."); loadSystem(); } catch (e) { toast(e.message, true); } });
     $("chk-google-drafts").addEventListener("change", async e => { try { await api("settings.set", { key: "google.drafts", value: e.target.checked ? "true" : "false" }); toast("Draft preference saved (re-sign in to update scope)."); } catch (err) { toast(err.message, true); } });
@@ -2056,6 +2159,7 @@
     window.ZangetsuUIState = uiState;
 
     // ------------------------------------------------------------ SSE Live Link
+    let haltedSeen = false;
     function connectSse() {
       const es = new EventSource(`/api/events?token=${encodeURIComponent(TOKEN)}`);
       es.addEventListener("core.link", e => {
@@ -2066,14 +2170,16 @@
       es.addEventListener("halted", e => {
         try {
           const h = !!JSON.parse(e.data).halted;
-          if (!h) uiState.engaged = true;
-          applyModeUi(h, true);
+          const doFx = haltedSeen;
+          haltedSeen = true;
+          if (!h && doFx) uiState.engaged = true;
+          applyModeUi(h, doFx);
         } catch {}
       });
       es.addEventListener("mood", e => {
         try {
           const m = JSON.parse(e.data).mood || "idle";
-          if (m === "listening") engageShikai();
+          if (m === "listening" && uiState.settings["voice.always"] === "false") engageShikai();
           setMood(m);
         } catch {}
       });
@@ -2084,7 +2190,7 @@
           const d = JSON.parse(e.data);
           if (d.text) {
             if (d.who === "owner") engageShikai();
-            appendMsg(d.who === "owner" ? "owner" : "zangetsu", d.text, "voice");
+            upsertStreamMsg(d.who === "owner" ? "owner" : "zangetsu", d.text, d.turn, !!d.final);
           }
         } catch {}
       });
@@ -2111,7 +2217,6 @@
     loadSettingsAndAi();
     refreshSoundStatus();
     refreshSwordStatus();
-    loadLastScene();
     connectSse();
     setInterval(refreshStatus, 10_000);
   </script>

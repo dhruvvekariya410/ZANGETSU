@@ -117,7 +117,17 @@ EOF
   echo "Enabled ZANGETSU Core autostart."
 fi
 
-# Auto-bind GNOME / Zorin custom keyboard shortcuts cleanly via gsettings
+chmod +x "$ROOT/run.sh" "$ROOT/ui.sh" "$ROOT/scripts/install-linux.sh" "$ROOT/scripts/zangetsu-key.sh" "$ROOT/scripts/zangetsu-app.py" 2>/dev/null || true
+
+# Install convenient ~/.local/bin/zangetsu command
+mkdir -p "$HOME/.local/bin"
+cat > "$HOME/.local/bin/zangetsu" <<EOF
+#!/usr/bin/env bash
+exec "$ROOT/ui.sh" --app "\$@"
+EOF
+chmod +x "$HOME/.local/bin/zangetsu"
+
+# Auto-bind GNOME / Zorin custom keyboard shortcuts cleanly via gsettings + wrapper script
 if command -v gsettings >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
   if gsettings get org.gnome.settings-daemon.plugins.media-keys custom-keybindings >/dev/null 2>&1; then
     python3 - "$ROOT" <<'PY'
@@ -125,33 +135,34 @@ import ast, subprocess, sys
 root = sys.argv[1]
 base = "org.gnome.settings-daemon.plugins.media-keys"
 schema_item = "org.gnome.settings-daemon.plugins.media-keys.custom-keybinding"
+wrapper = f"{root}/scripts/zangetsu-key.sh"
 desired = [
-    ("zangetsu-open", "ZANGETSU Open", f"{root}/ui.sh --app", "<Shift><Control><Alt>o"),
-    ("zangetsu-listen", "ZANGETSU Listen", f"{root}/dist/app/zangetsu-cli listen", "<Shift><Control><Alt>z"),
-    ("zangetsu-brief", "ZANGETSU Briefing", f"{root}/dist/app/zangetsu-cli brief", "<Shift><Control><Alt>x"),
-    ("zangetsu-mode", "ZANGETSU Toggle SHIKAI/BANKAI", f"{root}/dist/app/zangetsu-cli stop", "<Shift><Control><Alt>c"),
+    ("zangetsu-open", "ZANGETSU Open", f"{wrapper} open", "<Shift><Control><Alt>o"),
+    ("zangetsu-listen", "ZANGETSU Listen", f"{wrapper} listen", "<Shift><Control><Alt>z"),
+    ("zangetsu-brief", "ZANGETSU Briefing", f"{wrapper} brief", "<Shift><Control><Alt>x"),
+    ("zangetsu-mode", "ZANGETSU Toggle SHIKAI/BANKAI", f"{wrapper} mode", "<Shift><Control><Alt>c"),
 ]
 raw = subprocess.check_output(["gsettings", "get", base, "custom-keybindings"]).decode().strip()
 raw = raw.replace("@as ", "")
 paths = list(ast.literal_eval(raw)) if raw and raw != "[]" else []
-# Remove stale ITACHI/ZANGETSU slots we created earlier
-kept = []
-for p in paths:
-    if any(tag in p for tag in ("/zangetsu-", "/itachi-")):
-        continue
-    kept.append(p)
+kept = [p for p in paths if not any(tag in p for tag in ("/zangetsu-", "/itachi-"))]
 for slot, name, cmd, bind in desired:
     p = f"/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/{slot}/"
     kept.append(p)
     subprocess.check_call(["gsettings", "set", f"{schema_item}:{p}", "name", name])
     subprocess.check_call(["gsettings", "set", f"{schema_item}:{p}", "command", cmd])
     subprocess.check_call(["gsettings", "set", f"{schema_item}:{p}", "binding", bind])
-subprocess.check_call(["gsettings", "set", base, "custom-keybindings", str(kept)])
-print("Configured GNOME/Zorin shortcuts: Shift+Ctrl+Alt+O / Z / X / C ->", root)
+gval = "[" + ", ".join(f"'{p}'" for p in kept) + "]"
+subprocess.check_call(["gsettings", "set", base, "custom-keybindings", gval])
+print("Configured GNOME/Zorin shortcuts (via zangetsu-key.sh wrapper):")
+for slot, name, cmd, bind in desired:
+    p = f"/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/{slot}/"
+    got_bind = subprocess.check_output(["gsettings", "get", f"{schema_item}:{p}", "binding"]).decode().strip()
+    print(f"  {bind:24s} -> {cmd}  (saved: {got_bind})")
 PY
   fi
 fi
 
-echo "ZANGETSU desktop app installed! Launch it from your app menu, Desktop icon, or $ROOT/ui.sh"
-echo "Optional (for full BANKAI X11 cursor, OCR clicking & minimized screen reading on 'Zorin Desktop on Xorg'):"
-echo "  sudo apt install -y xdotool wmctrl scrot tesseract-ocr python3-gi gir1.2-gtk-3.0 python3-cairo"
+echo "ZANGETSU desktop app installed! Launch it from your app menu, Desktop icon, 'zangetsu', or $ROOT/ui.sh"
+echo "Install native window + full BANKAI X11 cursor, OCR & notifications with:"
+echo "  sudo apt install -y xdotool wmctrl scrot tesseract-ocr python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 python3-cairo libnotify-bin unzip"

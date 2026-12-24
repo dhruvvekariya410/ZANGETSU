@@ -160,10 +160,12 @@ public sealed class Host : IDisposable
         k.Settings.Set("setup.shown", "true", Origin.Owner); _ = Task.Delay(4500).ContinueWith(_ => { try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe, "Start") { UseShellExecute = false })?.Dispose(); } catch (Exception e) { Log.Error("setup", e); } });
     }
 
-    /// <summary>The first thing shown after starting: the real state of the day, or an honest statement of what isn't working.</summary>
+    /// <summary>The first thing shown after starting: only runs automatically if the owner enables brief.auto.</summary>
     void Greet()
     {
-        if (_greeted) return; _greeted = true; if (k.Attention.Mode(k.Presence).Mode is not (Quiet.None or Quiet.Break)) return;
+        if (_greeted) return; _greeted = true;
+        if (!k.Settings.Flag("brief.auto", false)) return;
+        if (k.Attention.Mode(k.Presence).Mode is not (Quiet.None or Quiet.Break)) return;
         // One briefing a day. A restart is not a new morning; the plan is one question away if it is wanted again.
         var today = "brief." + k.Clock.Now.LocalDateTime.ToString("yyyyMMdd"); if (Convert.ToInt32(k.Db.Scalar("SELECT COUNT(*) FROM spoken WHERE key=$today", new { today })) > 0) return;
         var p = k.Plan(); var b = k.Briefer.Start(p, k.Issues(p), null, null); k.Show(b.Scene); k.Attention.Said(today); if (k.Voice != null) _ = k.Voice.Say(b.Spoken, "en");
@@ -282,10 +284,11 @@ public sealed class Host : IDisposable
     {
         var p = k.Presence; if (p == null || k.Guardian.Halted) return; var now = k.Clock.Now; var r = Routine.From(k.Settings); var t = TimeOnly.FromDateTime(now.LocalDateTime); var day = now.LocalDateTime.ToString("yyyyMMdd"); var here = p.IdleSeconds < 90 && p.Now.AddSeconds(-p.IdleSeconds) > k.ActedAt.AddSeconds(1.5);
         var plan = k.Plan(); var issues = k.Issues(plan);
+        var autoBrief = k.Settings.Flag("brief.auto", false);
         if (here && t >= r.Start.AddMinutes(-12) && t < r.Start.AddMinutes(5)) k.Local.Warm(); // ready by the time work starts
-        if (here && t >= r.Start.AddMinutes(-10) && t < r.Start) { var first = plan.On(now.LocalDateTime.Date).FirstOrDefault(); if (first != null) await k.Offer("prepare." + day, Severity.Attention, $"Work starts in {Phrase.Length((r.Start - t).TotalMinutes)}. First up: {first.Title}.", null, routine: true); }
-        if (here && t >= r.Start && t < r.End) { var b = k.Briefer.Start(plan, issues, null, null); await k.Offer("brief." + day, Severity.Attention, b.Spoken, b.Scene, routine: true); }
-        if (here && t >= r.End && t < r.End.AddHours(2)) { var done = k.Work.All(false).Where(x => x.Status == Core.Planning.Status.Done && x.Done?.LocalDateTime.Date == now.LocalDateTime.Date).ToList(); if (done.Count > 0 || plan.Outlooks.Count > 0) { var e = k.Briefer.Evening(plan, done); await k.Offer("evening." + day, Severity.Attention, e.Spoken, e.Scene, routine: true); } }
+        if (autoBrief && here && t >= r.Start.AddMinutes(-10) && t < r.Start) { var first = plan.On(now.LocalDateTime.Date).FirstOrDefault(); if (first != null) await k.Offer("prepare." + day, Severity.Attention, $"Work starts in {Phrase.Length((r.Start - t).TotalMinutes)}. First up: {first.Title}.", null, routine: true); }
+        if (autoBrief && here && t >= r.Start && t < r.End) { var b = k.Briefer.Start(plan, issues, null, null); await k.Offer("brief." + day, Severity.Attention, b.Spoken, b.Scene, routine: true); }
+        if (autoBrief && here && t >= r.End && t < r.End.AddHours(2)) { var done = k.Work.All(false).Where(x => x.Status == Core.Planning.Status.Done && x.Done?.LocalDateTime.Date == now.LocalDateTime.Date).ToList(); if (done.Count > 0 || plan.Outlooks.Count > 0) { var e = k.Briefer.Evening(plan, done); await k.Offer("evening." + day, Severity.Attention, e.Spoken, e.Scene, routine: true); } }
         if (!here) return;
         foreach (var i in issues.Where(i => i.Severity != Severity.Info).Take(2)) await k.Offer("issue." + i.Key, i.Severity, $"{i.What} {i.Why} {i.Recommend}", new("notice", [new Agenda([new(i.What, i.Critical is { } c && c > now ? "by " + Phrase.Day(c, now) : null, i.Recommend, i.Severity == Severity.Urgent ? "warn" : "normal")])], null, 14));
         if (k.Workflows.Habit() is { } habit) await k.Offer("habit." + string.Join("|", habit), Severity.Info, $"You often {Phrase.List(habit)} together. Say “when I say”, a phrase, and those steps, and I'll do them in one go.", null, again: TimeSpan.FromDays(30));
