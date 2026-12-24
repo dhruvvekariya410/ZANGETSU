@@ -141,4 +141,4 @@ fi
 
 echo "ZANGETSU desktop app installed! Launch it from your app menu, Desktop icon, 'zangetsu', or $ROOT/ui.sh"
 echo "Install required X11 control, fast vision, accessibility, audio & native window packages with:"
-echo "  sudo apt install -y xdotool wmctrl maim scrot imagemagick tesseract-ocr python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 python3-cairo python3-mss python3-pil python3-xlib python3-pyatspi gir1.2-atspi-2.0 pulseaudio-utils libnotify-bin unzip"
+echo "  sudo apt install -y xdotool wmctrl maim scrot imagemagick tesseract-ocr python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 python3-cairo python3-pil python3-xlib python3-pyatspi gir1.2-atspi-2.0 pulseaudio-utils libnotify-bin unzip"

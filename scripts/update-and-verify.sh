@@ -94,9 +94,6 @@ done
 for mod in PIL Xlib; do
   python3 -c "import $mod" >/dev/null 2>&1 || MISSING_REQ+=("python3-$mod")
 done
-for mod in mss; do
-  python3 -c "import $mod" >/dev/null 2>&1 || MISSING_OPT+=("python3-$mod")
-done
 if ! python3 -c "import gi; gi.require_version('Gtk','3.0'); gi.require_version('WebKit2','4.1'); from gi.repository import Gtk, WebKit2" >/dev/null 2>&1; then
   MISSING_OPT+=("gir1.2-gtk-3.0/gir1.2-webkit2-4.1")
 fi
@@ -104,14 +101,13 @@ if ! python3 -c "import gi; gi.require_version('Atspi','2.0'); from gi.repositor
    && ! python3 -c "import pyatspi" >/dev/null 2>&1; then
   MISSING_OPT+=("python3-pyatspi/gir1.2-atspi-2.0")
 fi
-
 if [ ${#MISSING_REQ[@]} -gt 0 ]; then
   fail "Missing required tools/modules: ${MISSING_REQ[*]}"
 else
   pass "Core X11/Python requirements present ($(( $(now_ms) - t0 )) ms)"
 fi
 if [ ${#MISSING_OPT[@]} -gt 0 ]; then
-  warn "Optional packages missing (${MISSING_OPT[*]}). Install with: sudo apt install -y xdotool wmctrl maim scrot imagemagick tesseract-ocr python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 python3-cairo python3-mss python3-pil python3-xlib python3-pyatspi gir1.2-atspi-2.0 pulseaudio-utils libnotify-bin unzip"
+  warn "Optional packages missing (${MISSING_OPT[*]}). Install with: sudo apt install -y xdotool wmctrl maim scrot imagemagick tesseract-ocr python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 python3-cairo python3-pil python3-xlib python3-pyatspi gir1.2-atspi-2.0 pulseaudio-utils libnotify-bin unzip"
 else
   pass "All optional desktop, vision, AT-SPI, GTK/WebKit2 & audio packages present"
 fi

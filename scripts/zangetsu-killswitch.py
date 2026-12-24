@@ -105,14 +105,19 @@ class KillSwitchDetector:
     def __init__(
         self,
         esc_window_s: float = 0.45,
-        move_threshold_px: float = 160.0,
+        move_threshold_px: float = 650.0,
         move_window_s: float = 0.35,
         trigger_cooldown_s: float = 1.0,
+        min_motion_samples: int = 3,
+        max_single_step_px: float = 250.0,
     ) -> None:
         self.esc_window_s = esc_window_s
         self.move_threshold_px = move_threshold_px
         self.move_window_s = move_window_s
         self.trigger_cooldown_s = trigger_cooldown_s
+        self.min_motion_samples = min_motion_samples
+        self.max_single_step_px = max_single_step_px
+        self.mouse_enabled = os.environ.get("ZANGETSU_KILLSWITCH_MOUSE", "1") != "0"
         self._last_esc = 0.0
         self._motion_samples: list[tuple[float, float]] = []
         self._last_trigger = 0.0
@@ -131,10 +136,11 @@ class KillSwitchDetector:
         return None
 
     def on_motion(self, dx: float, dy: float, is_physical: bool, now: float | None = None) -> str | None:
-        if not is_physical:
+        if not is_physical or not self.mouse_enabled:
             return None
         dist = math.hypot(dx, dy)
-        if dist <= 0.0:
+        # Ignore zero noise and single-event absolute touchpad/tablet jumps.
+        if dist <= 0.0 or dist > self.max_single_step_px:
             return None
         t = time.monotonic() if now is None else now
         if t - self._last_trigger < self.trigger_cooldown_s:
@@ -142,7 +148,7 @@ class KillSwitchDetector:
         self._motion_samples = [(ts, d) for ts, d in self._motion_samples if (t - ts) <= self.move_window_s]
         self._motion_samples.append((t, dist))
         total = sum(d for _, d in self._motion_samples)
-        if total >= self.move_threshold_px:
+        if len(self._motion_samples) >= self.min_motion_samples and total >= self.move_threshold_px:
             self._motion_samples.clear()
             self._last_trigger = t
             return f"mouse-move({int(total)}px)"
