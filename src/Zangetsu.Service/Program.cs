@@ -101,6 +101,9 @@ public sealed class Host : IDisposable
         });
         k.On("screen.ocr", async _ => await CaptureScreenText(_stop.Token));
         k.On("pointer.test", async _ => await TestPointer(_stop.Token));
+        k.On("shortcuts.info", _ => Task.FromResult<object?>(ShortcutsInfo()));
+        k.On("shortcuts.apply", a => Task.FromResult<object?>(ShortcutsApply(a)));
+        k.On("shortcuts.test", _ => Task.FromResult<object?>(ShortcutsTest()));
 #if !WINDOWS
         _pointer = new LinuxPointerOverlay();
         k.PointerTap = (name, payload) => _pointer?.Send(name, payload);
@@ -181,7 +184,7 @@ public sealed class Host : IDisposable
         _pointer?.Send("pointer.clear", new { now = true });
 #endif
         k.Pipe.Broadcast("halted", new { halted = true, mode = "shikai" }); k.Pipe.Broadcast("clear"); k.Pipe.Broadcast("pointer.clear", new { now = true }); k.Pipe.Broadcast("sound", new { name = "dismiss" });
-        k.Show(new("notice", [new Notice("SHIKAI standby active (halted mode). Actions are paused. Press Shift+Ctrl+Alt+C or click the mode switch to unleash BANKAI.", "normal")], null, 12));
+        k.Show(new("notice", [new Notice("SHIKAI standby active (halted mode). Actions are paused. Press Super+Alt+C or click the mode switch to unleash BANKAI.", "normal")], null, 12));
     }
 
     public void ResumeNow(string how)
@@ -192,6 +195,95 @@ public sealed class Host : IDisposable
 #endif
         k.Pipe.Broadcast("halted", new { halted = false, mode = "bankai" }); k.Pipe.Broadcast("sound", new { name = "done" });
         k.Show(new("notice", [new Notice("BANKAI — Tensa Zangetsu unleashed! Full active mode is ON.", "good")], null, 6));
+    }
+
+    object ShortcutsInfo()
+    {
+        var open = k.Settings.Get("shortcut.open", "<Super><Alt>o");
+        var listen = k.Settings.Get("shortcut.listen", "<Super><Alt>z");
+        var mode = k.Settings.Get("shortcut.mode", "<Super><Alt>c");
+        var look = k.Settings.Get("shortcut.look", "<Super><Alt>x");
+#if WINDOWS
+        return new { open, listen, mode, look, fallbackActive = false, ok = true, note = "Windows global hotkeys active." };
+#else
+        var script = FindRepoScript("zangetsu-shortcuts.py");
+        JsonElement check = default;
+        if (script != null && PlatformInfo.FindTool("python3") is { } py)
+        {
+            var r = PlatformInfo.Run(py, [script, "--check"], 4000);
+            if (r.Code == 0 && r.Out.StartsWith('{')) check = Json.Element(r.Out);
+        }
+        return new
+        {
+            open,
+            listen,
+            mode,
+            look,
+            fallbackActive = _keys?.FallbackActive == true,
+            keysReady = _keys?.Ready == true,
+            check = check.ValueKind == JsonValueKind.Object ? (object)check : null,
+        };
+#endif
+    }
+
+    object ShortcutsApply(JsonElement a)
+    {
+        var open = (a.Str("open") ?? k.Settings.Get("shortcut.open", "<Super><Alt>o")).Trim();
+        var listen = (a.Str("listen") ?? k.Settings.Get("shortcut.listen", "<Super><Alt>z")).Trim();
+        var mode = (a.Str("mode") ?? k.Settings.Get("shortcut.mode", "<Super><Alt>c")).Trim();
+        var look = (a.Str("look") ?? k.Settings.Get("shortcut.look", "<Super><Alt>x")).Trim();
+        k.Settings.Set("shortcut.open", open, Origin.Owner);
+        k.Settings.Set("shortcut.listen", listen, Origin.Owner);
+        k.Settings.Set("shortcut.mode", mode, Origin.Owner);
+        k.Settings.Set("shortcut.look", look, Origin.Owner);
+#if WINDOWS
+        return new { ok = true, note = "Saved shortcut preferences." };
+#else
+        var script = FindRepoScript("zangetsu-shortcuts.py");
+        var py = PlatformInfo.FindTool("python3");
+        if (script == null || py == null) return new { ok = false, note = "zangetsu-shortcuts.py or python3 unavailable." };
+        var r = PlatformInfo.Run(py, [script, "--apply", "--open-bind", open, "--listen-bind", listen, "--mode-bind", mode, "--look-bind", look], 5000);
+        return r.Code == 0 && r.Out.StartsWith('{')
+            ? Json.Element(r.Out)
+            : new { ok = false, note = r.Err.Length > 0 ? r.Err : r.Out };
+#endif
+    }
+
+    object ShortcutsTest()
+    {
+#if WINDOWS
+        return new { ok = true, note = "Windows shortcuts active." };
+#else
+        var keySh = FindRepoScript("zangetsu-key.sh");
+        if (keySh == null) return new { ok = false, note = "scripts/zangetsu-key.sh was not found." };
+        var testRun = PlatformInfo.Run("bash", [keySh, "test"], 4000);
+        var script = FindRepoScript("zangetsu-shortcuts.py");
+        JsonElement check = default;
+        if (script != null && PlatformInfo.FindTool("python3") is { } py)
+        {
+            var r = PlatformInfo.Run(py, [script, "--check"], 4000);
+            if (r.Code == 0 && r.Out.StartsWith('{')) check = Json.Element(r.Out);
+        }
+        return new
+        {
+            ok = testRun.Code == 0,
+            wrapperExit = testRun.Code,
+            wrapperErr = testRun.Err,
+            fallbackActive = _keys?.FallbackActive == true,
+            check = check.ValueKind == JsonValueKind.Object ? (object)check : null,
+        };
+#endif
+    }
+
+    static string? FindRepoScript(string name)
+    {
+        for (var d = new DirectoryInfo(AppContext.BaseDirectory); d != null; d = d.Parent)
+        {
+            var p = Path.Combine(d.FullName, "scripts", name);
+            if (File.Exists(p)) return p;
+        }
+        var cwd = Path.Combine(Environment.CurrentDirectory, "scripts", name);
+        return File.Exists(cwd) ? cwd : null;
     }
 
     async Task<object> TestPointer(CancellationToken c)

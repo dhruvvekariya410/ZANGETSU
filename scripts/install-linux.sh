@@ -117,7 +117,7 @@ EOF
   echo "Enabled ZANGETSU Core autostart."
 fi
 
-chmod +x "$ROOT/run.sh" "$ROOT/ui.sh" "$ROOT/scripts/install-linux.sh" "$ROOT/scripts/zangetsu-key.sh" "$ROOT/scripts/zangetsu-app.py" 2>/dev/null || true
+chmod +x "$ROOT/run.sh" "$ROOT/ui.sh" "$ROOT/scripts/install-linux.sh" "$ROOT/scripts/zangetsu-key.sh" "$ROOT/scripts/zangetsu-app.py" "$ROOT/scripts/zangetsu-shortcuts.py" "$ROOT/scripts/zangetsu-hotkeys.py" 2>/dev/null || true
 
 # Install convenient ~/.local/bin/zangetsu command
 mkdir -p "$HOME/.local/bin"
@@ -127,40 +127,9 @@ exec "$ROOT/ui.sh" --app "\$@"
 EOF
 chmod +x "$HOME/.local/bin/zangetsu"
 
-# Auto-bind GNOME / Zorin custom keyboard shortcuts cleanly via gsettings + wrapper script
-if command -v gsettings >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
-  if gsettings get org.gnome.settings-daemon.plugins.media-keys custom-keybindings >/dev/null 2>&1; then
-    python3 - "$ROOT" <<'PY'
-import ast, subprocess, sys
-root = sys.argv[1]
-base = "org.gnome.settings-daemon.plugins.media-keys"
-schema_item = "org.gnome.settings-daemon.plugins.media-keys.custom-keybinding"
-wrapper = f"{root}/scripts/zangetsu-key.sh"
-desired = [
-    ("zangetsu-open", "ZANGETSU Open", f"{wrapper} open", "<Shift><Control><Alt>o"),
-    ("zangetsu-listen", "ZANGETSU Listen", f"{wrapper} listen", "<Shift><Control><Alt>z"),
-    ("zangetsu-brief", "ZANGETSU Briefing", f"{wrapper} brief", "<Shift><Control><Alt>x"),
-    ("zangetsu-mode", "ZANGETSU Toggle SHIKAI/BANKAI", f"{wrapper} mode", "<Shift><Control><Alt>c"),
-]
-raw = subprocess.check_output(["gsettings", "get", base, "custom-keybindings"]).decode().strip()
-raw = raw.replace("@as ", "")
-paths = list(ast.literal_eval(raw)) if raw and raw != "[]" else []
-kept = [p for p in paths if not any(tag in p for tag in ("/zangetsu-", "/itachi-"))]
-for slot, name, cmd, bind in desired:
-    p = f"/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/{slot}/"
-    kept.append(p)
-    subprocess.check_call(["gsettings", "set", f"{schema_item}:{p}", "name", name])
-    subprocess.check_call(["gsettings", "set", f"{schema_item}:{p}", "command", cmd])
-    subprocess.check_call(["gsettings", "set", f"{schema_item}:{p}", "binding", bind])
-gval = "[" + ", ".join(f"'{p}'" for p in kept) + "]"
-subprocess.check_call(["gsettings", "set", base, "custom-keybindings", gval])
-print("Configured GNOME/Zorin shortcuts (via zangetsu-key.sh wrapper):")
-for slot, name, cmd, bind in desired:
-    p = f"/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/{slot}/"
-    got_bind = subprocess.check_output(["gsettings", "get", f"{schema_item}:{p}", "binding"]).decode().strip()
-    print(f"  {bind:24s} -> {cmd}  (saved: {got_bind})")
-PY
-  fi
+# Auto-bind GNOME / Zorin custom keyboard shortcuts (<Super><Alt>o/z/c/x) cleanly
+if command -v python3 >/dev/null 2>&1 && [ -f "$ROOT/scripts/zangetsu-shortcuts.py" ]; then
+  python3 "$ROOT/scripts/zangetsu-shortcuts.py" --apply || echo "Note: GNOME gsettings shortcuts not applied (X11 grab fallback will handle hotkeys when running)."
 fi
 
 # Fetch local VAD + wake-word ("Zangetsu") models so voice can start on a clean install.

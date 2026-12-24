@@ -77,5 +77,31 @@ public sealed class LinuxDesktopTests
             Desk.Own.Remove(99991);
         }
     }
+
+    [Theory]
+    [InlineData("enter", "Return")]
+    [InlineData("return", "Return")]
+    [InlineData("esc", "Escape")]
+    [InlineData("escape", "Escape")]
+    [InlineData("tab", "Tab")]
+    [InlineData("left", "Left")]
+    [InlineData("right", "Right")]
+    [InlineData("up", "Up")]
+    [InlineData("down", "Down")]
+    [InlineData("f5", "F5")]
+    [InlineData("f11", "F11")]
+    [InlineData("backspace", "BackSpace")]
+    [InlineData("delete", "Delete")]
+    [InlineData("pageup", "Page_Up")]
+    [InlineData("pagedown", "Page_Down")]
+    [InlineData("win", "Super_L")]
+    [InlineData("meta", "Super_L")]
+    [InlineData("ctrl+enter", "ctrl+Return")]
+    [InlineData("alt+left", "alt+Left")]
+    [InlineData("ctrl+shift+tab", "ctrl+shift+Tab")]
+    public void Linux_keysym_mapping_normalizes_xdotool_key_names(string input, string expected)
+    {
+        Assert.Equal(expected, HandsService.MapX11Combo(input));
+    }
 }
 #endif

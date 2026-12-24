@@ -85,14 +85,24 @@ public sealed partial class Assistant
 
     static string Combo(Intent i)
     {
+        string raw;
         if (i["act"] is { } a)
-            return a.ToLowerInvariant() switch
+            raw = a.ToLowerInvariant() switch
             {
                 "new tab" => "ctrl+t", "close" => "ctrl+w", "next tab" => "ctrl+tab", "previous tab" => "ctrl+shift+tab", "reopen" => "ctrl+shift+t", "go back" or "back" => "alt+left", "go forward" => "alt+right", "page" or "tab" => "f5",
                 "copy" => "ctrl+c", "paste" => "ctrl+v", "select all" => "ctrl+a", "save" => "ctrl+s", "zoom in" => "ctrl+plus", "zoom out" => "ctrl+minus", var f when f.StartsWith("full") => "f11", _ => "",
             };
-        var s = " " + (i["combo"] ?? "").ToLowerInvariant() + " "; foreach (var (x, y) in new[] { (" control ", " ctrl "), ("space bar", "space"), ("spacebar", "space"), ("return", "enter"), ("escape", "esc"), ("page up", "pageup"), ("page down", "pagedown"), (" arrow", ""), (" and ", " "), ("+", " ") }) s = s.Replace(x, y);
-        return string.Join('+', s.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        else
+        {
+            var s = " " + (i["combo"] ?? "").ToLowerInvariant() + " ";
+            foreach (var (x, y) in new[] { (" control ", " ctrl "), ("space bar", "space"), ("spacebar", "space"), ("return", "enter"), ("escape", "esc"), ("page up", "pageup"), ("page down", "pagedown"), (" arrow", ""), (" and ", " "), ("+", " ") }) s = s.Replace(x, y);
+            raw = string.Join('+', s.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        }
+#if !WINDOWS
+        return HandsService.MapX11Combo(raw);
+#else
+        return raw;
+#endif
     }
 
     async Task<Reply> Volume(Intent i, string text, string g, CancellationToken c)

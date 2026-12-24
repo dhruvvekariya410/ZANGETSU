@@ -31,6 +31,7 @@ static class UiServer
         "workflows", "workflows.forget",
         "chats", "chats.forget",
         "screen.info", "screen.ocr", "pointer.test",
+        "shortcuts.info", "shortcuts.apply", "shortcuts.test",
         "own.register", "audio", "quit",
     };
 

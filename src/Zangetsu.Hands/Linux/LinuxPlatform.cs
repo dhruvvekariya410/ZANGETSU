@@ -228,8 +228,22 @@ public static class Desk
         return All().Where(w => !IsOwn(w)).Select(w => (w, s: Math.Max(Match.Score(q, Name(w)), Match.Score(q, w.Title)))).Where(x => x.s >= .72).OrderByDescending(x => x.s).FirstOrDefault().w;
     }
 
-    public static Task<bool> Focus(nint h, CancellationToken c = default) =>
-        Task.FromResult(PlatformInfo.IsX11 && PlatformInfo.Run("xdotool", ["windowactivate", "--sync", h.ToString()]).Code == 0);
+    public static async Task<bool> FocusWithTimeout(nint h, int timeoutMs = 2500, CancellationToken c = default)
+    {
+        if (!PlatformInfo.IsX11 || h == 0 || !PlatformInfo.HasTool("xdotool")) return false;
+        c.ThrowIfCancellationRequested();
+        var res = await Task.Run(() =>
+        {
+            var r = PlatformInfo.Run("xdotool", ["windowactivate", "--sync", h.ToString()], Math.Min(timeoutMs, 1500));
+            if (r.Code == 0) return true;
+            var r2 = PlatformInfo.Run("xdotool", ["windowfocus", "--sync", h.ToString()], Math.Min(timeoutMs, 1000));
+            if (r2.Code == 0) return true;
+            return PlatformInfo.Run("xdotool", ["windowfocus", h.ToString()], 1000).Code == 0;
+        }, c);
+        return res;
+    }
+
+    public static Task<bool> Focus(nint h, CancellationToken c = default) => FocusWithTimeout(h, 2500, c);
 
     public static Task<bool> Minimize(nint h, CancellationToken c = default) =>
         Task.FromResult(PlatformInfo.IsX11 && PlatformInfo.Run("xdotool", ["windowminimize", h.ToString()]).Code == 0);
@@ -496,12 +510,83 @@ public static class Arrange
         Task.FromResult(PlatformInfo.IsX11 && PlatformInfo.Run("wmctrl", ["-k", show ? "on" : "off"]).Code == 0);
 }
 
-/// <summary>Global key grabs are restricted on GNOME Wayland; bind 'zangetsu-cli stop' in Zorin Settings → Keyboard → Shortcuts.</summary>
+/// <summary>Global key grabs use GNOME custom keybindings by default, with an automatic X11 passive-grab fallback if GNOME media-keys is inactive.</summary>
 public sealed class Hotkeys : IDisposable
 {
-    public bool Ready => false;
-    public Hotkeys(params (uint Vk, Action Do)[] keys) { }
-    public void Dispose() { }
+    Process? _proc;
+    readonly CancellationTokenSource _cts = new();
+    public bool Ready { get; private set; }
+    public bool FallbackActive { get; private set; }
+
+    public static bool GsdMediaKeysRunning() =>
+        PlatformInfo.HasTool("pgrep") &&
+        (PlatformInfo.Run("pgrep", ["-x", "gsd-media-keys"], 1000).Code == 0 ||
+         PlatformInfo.Run("pgrep", ["-x", "gnome-shell"], 1000).Code == 0);
+
+    static string? FindScript(string name)
+    {
+        for (var d = new DirectoryInfo(AppContext.BaseDirectory); d != null; d = d.Parent)
+        {
+            var p = Path.Combine(d.FullName, "scripts", name);
+            if (File.Exists(p)) return p;
+        }
+        return null;
+    }
+
+    public Hotkeys(params (uint Vk, Action Do)[] keys)
+    {
+        if (!PlatformInfo.IsX11) return;
+        var force = Environment.GetEnvironmentVariable("ZANGETSU_X11_GRAB") == "1";
+        var gsd = GsdMediaKeysRunning();
+        if (!force && gsd)
+        {
+            Ready = true;
+            return;
+        }
+        var script = FindScript("zangetsu-hotkeys.py");
+        var py = PlatformInfo.FindTool("python3");
+        if (script == null || py == null) return;
+        try
+        {
+            var psi = new ProcessStartInfo(py)
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+            };
+            psi.ArgumentList.Add(script);
+            _proc = Process.Start(psi);
+            if (_proc == null) return;
+            FallbackActive = true;
+            var stopAction = keys.Length > 0 ? keys[0].Do : null;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    while (!_cts.IsCancellationRequested && _proc is { HasExited: false })
+                    {
+                        var line = await _proc.StandardOutput.ReadLineAsync(_cts.Token);
+                        if (line == null) break;
+                        if (line.StartsWith("READY", StringComparison.Ordinal)) Ready = true;
+                        else if (line.StartsWith("EVENT stop", StringComparison.Ordinal)) stopAction?.Invoke();
+                    }
+                }
+                catch (OperationCanceledException) { }
+                catch (Exception) { }
+            });
+            Ready = true;
+        }
+        catch (Exception) { Ready = false; }
+    }
+
+    public void Dispose()
+    {
+        _cts.Cancel();
+        try { if (_proc is { HasExited: false }) { _proc.Kill(true); _proc.WaitForExit(300); } } catch (Exception) { }
+        try { _proc?.Dispose(); } catch (Exception) { }
+        _proc = null;
+    }
 }
 
 /// <summary>Linux / Zorin OS action execution layer. Uses safe ArgumentList launches and honest Wayland/headless boundaries.</summary>
@@ -724,24 +809,82 @@ public sealed class HandsService(IPointer? pointer = null)
         return new(true, $"Highlighted “{best.Name}”.", true, new { best.Cx, best.Cy });
     }
 
-    public Task<Outcome> Type(string text, string? field = null, nint window = 0, CancellationToken c = default)
+    public static string MapX11Combo(string combo)
     {
-        if (!InputArmed) return Task.FromResult(NoInput);
-        if (!PlatformInfo.IsX11 || !PlatformInfo.HasTool("xdotool")) return Task.FromResult(WaylandMsg);
-        var args = new List<string>();
-        if (window != 0) { args.Add("windowfocus"); args.Add("--sync"); args.Add(window.ToString()); }
-        var (code, _, err) = window != 0 ? PlatformInfo.Run("xdotool", [.. args]) : (0, "", "");
-        if (code != 0) return Task.FromResult(new Outcome(false, err));
-        var r = PlatformInfo.Run("xdotool", ["type", "--clearmodifiers", "--", text]);
-        return Task.FromResult(r.Code == 0 ? new Outcome(true, "Typed.", false) : new Outcome(false, r.Err));
+        if (string.IsNullOrWhiteSpace(combo)) return "";
+        var parts = combo.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (parts.Length == 0) return "";
+        var mapped = new List<string>(parts.Length);
+        foreach (var raw in parts)
+        {
+            var k = raw.ToLowerInvariant();
+            var tok = k switch
+            {
+                "ctrl" or "control" => "ctrl",
+                "alt" => "alt",
+                "shift" => "shift",
+                "win" or "meta" or "super" or "super_l" => "Super_L",
+                "super_r" => "Super_R",
+                "enter" or "return" => "Return",
+                "esc" or "escape" => "Escape",
+                "tab" => "Tab",
+                "left" => "Left",
+                "right" => "Right",
+                "up" => "Up",
+                "down" => "Down",
+                "backspace" => "BackSpace",
+                "delete" or "del" => "Delete",
+                "pageup" or "page_up" or "pgup" => "Page_Up",
+                "pagedown" or "page_down" or "pgdn" => "Page_Down",
+                "home" => "Home",
+                "end" => "End",
+                "space" or "spacebar" => "space",
+                "plus" => "plus",
+                "minus" => "minus",
+                "f1" or "f2" or "f3" or "f4" or "f5" or "f6" or "f7" or "f8" or "f9" or "f10" or "f11" or "f12" => "F" + k[1..],
+                _ when raw.Length == 1 && char.IsLetterOrDigit(raw[0]) => k,
+                _ => raw,
+            };
+            mapped.Add(tok);
+        }
+        return string.Join('+', mapped);
     }
 
-    public Task<Outcome> Keys(string combo, nint window = 0, CancellationToken c = default)
+    public async Task<Outcome> Type(string text, string? field = null, nint window = 0, CancellationToken c = default)
     {
-        if (!InputArmed) return Task.FromResult(NoInput);
-        if (!PlatformInfo.IsX11 || !PlatformInfo.HasTool("xdotool")) return Task.FromResult(WaylandMsg);
-        var r = PlatformInfo.Run("xdotool", ["key", "--clearmodifiers", combo]);
-        return Task.FromResult(r.Code == 0 ? new Outcome(true, $"Sent {combo}.", false) : new Outcome(false, r.Err));
+        if (!InputArmed) return NoInput;
+        if (!PlatformInfo.IsX11 || !PlatformInfo.HasTool("xdotool")) return WaylandMsg;
+        var target = window != 0 ? window : Desk.Working()?.Handle ?? 0;
+        if (target != 0)
+        {
+            if (Desk.IsOwn(Desk.Of(target))) return new(false, "I won't type into ZANGETSU's own window.");
+            if (!await Desk.FocusWithTimeout(target, 2500, c)) return new(false, "Could not focus the target window before typing.");
+        }
+        var r = PlatformInfo.Run("xdotool", ["type", "--clearmodifiers", "--delay", "12", "--", text], Math.Max(4000, text.Length * 25));
+        return r.Code == 0 && !HasXdotoolKeyError(r.Err) ? new(true, "Typed.", true) : new(false, r.Err.Length > 0 ? r.Err : "Typing failed.");
+    }
+
+    static bool HasXdotoolKeyError(string err) =>
+        !string.IsNullOrWhiteSpace(err) &&
+        (err.Contains("No such key name", StringComparison.OrdinalIgnoreCase) ||
+         err.Contains("Unknown", StringComparison.OrdinalIgnoreCase));
+
+    public async Task<Outcome> Keys(string combo, nint window = 0, CancellationToken c = default)
+    {
+        if (!InputArmed) return NoInput;
+        if (!PlatformInfo.IsX11 || !PlatformInfo.HasTool("xdotool")) return WaylandMsg;
+        var mapped = MapX11Combo(combo);
+        if (mapped.Length == 0) return new(false, $"Invalid key combination “{combo}”.");
+        var target = window != 0 ? window : Desk.Working()?.Handle ?? 0;
+        if (target != 0)
+        {
+            if (Desk.IsOwn(Desk.Of(target))) return new(false, "I won't send keys to ZANGETSU's own window.");
+            if (!await Desk.FocusWithTimeout(target, 2500, c)) return new(false, "Could not focus the target window before pressing keys.");
+        }
+        var r = PlatformInfo.Run("xdotool", ["key", "--clearmodifiers", "--delay", "25", mapped]);
+        if (r.Code != 0 || HasXdotoolKeyError(r.Err))
+            return new(false, r.Err.Length > 0 ? r.Err : $"Failed to send key “{mapped}”.");
+        return new(true, $"Sent {mapped}.", true, new { combo, mapped });
     }
 
     public async Task<Sight> Look(nint h, CancellationToken c = default, bool show = false, bool raise = false)

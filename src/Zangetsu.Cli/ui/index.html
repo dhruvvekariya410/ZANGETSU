@@ -429,7 +429,7 @@
           <button id="btn-brief">Briefing</button>
           <button id="btn-listen" class="primary">Listen</button>
           <button id="btn-mute">Mute</button>
-          <button id="btn-mode" class="mode-toggle" title="Toggle SHIKAI (standby/halted) ↔ BANKAI (full active mode) — Shift+Ctrl+Alt+C">
+          <button id="btn-mode" class="mode-toggle" title="Toggle SHIKAI (standby/halted) ↔ BANKAI (full active mode) — Super+Alt+C">
             <span class="pill-dot"></span>
             <span id="mode-label">SHIKAI</span>
           </button>
@@ -490,7 +490,7 @@
         <div id="viz-task-box" class="task-steps"></div>
 
         <div class="reply-area" id="transcript">
-          <div class="msg muted">ZANGETSU starts safely in <strong>SHIKAI standby</strong> (Sealed Ep. 1 sword, actions paused). Chat or press <strong>Listen</strong> to draw <strong>Shikai</strong>, then unleash <strong>BANKAI</strong> (<code class="mono">Shift+Ctrl+Alt+C</code>) for full active power.</div>
+          <div class="msg muted">ZANGETSU starts safely in <strong>SHIKAI standby</strong> (Sealed Ep. 1 sword, actions paused). Chat or press <strong>Listen</strong> to draw <strong>Shikai</strong>, then unleash <strong>BANKAI</strong> (<code class="mono">Super+Alt+C</code>) for full active power.</div>
         </div>
 
         <form class="ask-row" id="ask-form">
@@ -828,14 +828,22 @@
           </div>
         </div>
         <div class="card">
-          <strong>Zorin OS Shortcuts</strong>
-          <div class="muted" style="font-size:12px;">Installed automatically by <code class="mono">./scripts/install-linux.sh</code>:</div>
-          <div class="mono" style="font-size:11px;line-height:1.7;">
-            Shift+Ctrl+Alt+O → /home/&lt;you&gt;/ZANGETSU/ui.sh<br/>
-            Shift+Ctrl+Alt+Z → /home/&lt;you&gt;/ZANGETSU/dist/app/zangetsu-cli listen<br/>
-            Shift+Ctrl+Alt+X → /home/&lt;you&gt;/ZANGETSU/dist/app/zangetsu-cli brief<br/>
-            Shift+Ctrl+Alt+C → /home/&lt;you&gt;/ZANGETSU/dist/app/zangetsu-cli stop (SHIKAI ↔ BANKAI)
+          <div class="row between">
+            <strong>Zorin OS Shortcuts</strong>
+            <span class="badge" id="shortcuts-badge">ready</span>
           </div>
+          <div class="muted" style="font-size:12px;">Configurable global bindings (logged to <code class="mono">/tmp/zangetsu-shortcut.log</code>):</div>
+          <div class="col" style="gap:6px;">
+            <div class="row"><label class="muted" style="width:68px;font-size:12px;">Open</label><input type="text" id="inp-bind-open" value="&lt;Super&gt;&lt;Alt&gt;o" class="mono" style="flex:1;font-size:12px;" /></div>
+            <div class="row"><label class="muted" style="width:68px;font-size:12px;">Listen</label><input type="text" id="inp-bind-listen" value="&lt;Super&gt;&lt;Alt&gt;z" class="mono" style="flex:1;font-size:12px;" /></div>
+            <div class="row"><label class="muted" style="width:68px;font-size:12px;">Mode</label><input type="text" id="inp-bind-mode" value="&lt;Super&gt;&lt;Alt&gt;c" class="mono" style="flex:1;font-size:12px;" /></div>
+            <div class="row"><label class="muted" style="width:68px;font-size:12px;">Look</label><input type="text" id="inp-bind-look" value="&lt;Super&gt;&lt;Alt&gt;x" class="mono" style="flex:1;font-size:12px;" /></div>
+          </div>
+          <div class="row">
+            <button id="btn-save-shortcuts" class="primary">Save &amp; Rebind</button>
+            <button id="btn-test-shortcuts">Test shortcuts</button>
+          </div>
+          <div id="shortcuts-out" class="mono muted" style="font-size:11px;white-space:pre-wrap;max-height:110px;overflow:auto;"></div>
         </div>
       </div>
 
@@ -1926,6 +1934,7 @@
       refreshSoundStatus();
       refreshSwordStatus();
       loadScreenInfo();
+      loadShortcutsInfo();
       try {
         const [conns, usage, settings, ai] = await Promise.all([api("connectors"), api("usage"), api("settings"), api("ai")]);
         $("chk-google-drafts").checked = settings["google.drafts"] === "true";
@@ -2156,6 +2165,51 @@
     $("sel-autonomy").addEventListener("change", async e => { try { await api("settings.set", { key: "autonomy", value: e.target.value }); toast(`Autonomy set to ${e.target.value}.`); refreshStatus(); } catch (err) { toast(err.message, true); } });
     $("chk-reduced-motion").addEventListener("change", async e => { uiState.reducedMotion = e.target.checked; $("app").classList.toggle("no-motion", uiState.reducedMotion); window.Zangetsu3D?.setReduced(uiState.reducedMotion); try { await api("settings.set", { key: "motion.reduced", value: uiState.reducedMotion ? "true" : "false" }); } catch {} });
     $("chk-ui-sound").addEventListener("change", e => { uiState.soundEnabled = e.target.checked; });
+    async function loadShortcutsInfo() {
+      try {
+        const s = await api("shortcuts.info");
+        if (s.open) $("inp-bind-open").value = s.open;
+        if (s.listen) $("inp-bind-listen").value = s.listen;
+        if (s.mode) $("inp-bind-mode").value = s.mode;
+        if (s.look) $("inp-bind-look").value = s.look;
+        const chk = s.check || {};
+        const count = chk.bindings ? Object.keys(chk.bindings).length : 0;
+        const modeLabel = s.fallbackActive ? "X11 grab fallback" : (chk.gsdRunning ? `GNOME (${count}/4)` : "checked");
+        $("shortcuts-badge").textContent = modeLabel;
+        $("shortcuts-badge").className = "badge " + (count === 4 || s.fallbackActive ? "ok" : "warn");
+      } catch {}
+    }
+    $("btn-save-shortcuts")?.addEventListener("click", async () => {
+      const payload = {
+        open: $("inp-bind-open").value.trim(),
+        listen: $("inp-bind-listen").value.trim(),
+        mode: $("inp-bind-mode").value.trim(),
+        look: $("inp-bind-look").value.trim(),
+      };
+      $("shortcuts-out").textContent = "Applying shortcuts…";
+      try {
+        const r = await api("shortcuts.apply", payload);
+        $("shortcuts-out").textContent = r.ok ? "Bindings saved & registered." : `Note: ${r.note || r.reason || "Saved in settings"}`;
+        toast(r.ok ? "Shortcuts updated." : "Saved locally; GNOME gsettings skipped.", !r.ok);
+        loadShortcutsInfo();
+      } catch (e) { $("shortcuts-out").textContent = e.message; toast(e.message, true); }
+    });
+    $("btn-test-shortcuts")?.addEventListener("click", async () => {
+      $("shortcuts-out").textContent = "Testing shortcut wrapper & bindings…";
+      try {
+        const r = await api("shortcuts.test");
+        const chk = r.check || {};
+        const lines = [
+          `Wrapper test: ${r.ok ? "PASS" : "FAIL"} (exit ${r.wrapperExit ?? "?"})`,
+          `Session: ${chk.session || "x11"} · gsd-media-keys: ${chk.gsdRunning ? "running" : "inactive"} · X11 fallback: ${r.fallbackActive ? "active" : "standby"}`,
+          `GNOME custom-keybindings: ${chk.bindings ? Object.keys(chk.bindings).length : 0}/4 registered`,
+          ...(chk.recentLog || []).slice(-4),
+        ];
+        $("shortcuts-out").textContent = lines.join("\n");
+        toast(r.ok ? "Shortcut check passed." : "Shortcut check reported issues.", !r.ok);
+        loadShortcutsInfo();
+      } catch (e) { $("shortcuts-out").textContent = e.message; toast(e.message, true); }
+    });
     window.ZangetsuUIState = uiState;
 
     // ------------------------------------------------------------ SSE Live Link
