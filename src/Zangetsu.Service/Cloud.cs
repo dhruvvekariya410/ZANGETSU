@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
@@ -54,6 +55,8 @@ public sealed class CloudMind(Settings settings, Secrets secrets, Usage usage) :
     public Task<JsonElement> Chat(JsonArray messages, JsonArray? tools, bool deep, int maxTokens, JsonNode? schema, CancellationToken c) => Chat(Chosen, messages, tools, deep, maxTokens, schema, false, c);
     public Task<JsonElement> Must(JsonArray messages, JsonArray tools, bool deep, int maxTokens, CancellationToken c) => Chat(Chosen, messages, tools, deep, maxTokens, null, true, c);
 
+    public double LastTtftMs { get; private set; }
+
     async Task<JsonElement> Chat(Provider p, JsonArray messages, JsonArray? tools, bool deep, int maxTokens, JsonNode? schema, bool must, CancellationToken c)
     {
         var model = Model(p); if (model.Length == 0) throw new InvalidOperationException($"No model is chosen for {p.Name}. Open settings, AI.");
@@ -63,21 +66,111 @@ public sealed class CloudMind(Settings settings, Secrets secrets, Usage usage) :
             bool Has(string o) { lock (_without) return !_without.Contains($"{p.Id}/{model}/{o}"); }
             var msgs = (JsonArray)messages.DeepClone(); var body = new JsonObject { ["model"] = model, ["messages"] = msgs, [Has("max_tokens") && p.Id != "openai" ? "max_tokens" : "max_completion_tokens"] = maxTokens + (deep ? 6000 : 1500) };
             if (p.Id != "anthropic" && Has("reasoning_effort")) body["reasoning_effort"] = deep ? "high" : "low"; if (tools is { Count: > 0 }) body["tools"] = tools.DeepClone(); if (must && Has("tool_choice")) body["tool_choice"] = "required";
+            var useStream = schema == null && Has("stream");
+            if (useStream) body["stream"] = true;
             if (schema != null)
             {
                 if (p.Id != "anthropic" && Has("response_format")) body["response_format"] = new JsonObject { ["type"] = "json_schema", ["json_schema"] = new JsonObject { ["name"] = "answer", ["schema"] = schema.DeepClone() } };
                 else msgs[0]!["content"] = msgs[0]!["content"]!.GetValue<string>() + "\n\nAnswer only with one JSON object that fits this schema, and nothing else:\n" + schema.ToJsonString();
             }
-            using var q = Ask(p, HttpMethod.Post, "/chat/completions"); q.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"); using var r = await _http.SendAsync(q, c);
+            var reqSw = Stopwatch.StartNew();
+            using var q = Ask(p, HttpMethod.Post, "/chat/completions"); q.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+            using var r = await _http.SendAsync(q, useStream ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead, c);
             if (r.IsSuccessStatusCode)
             {
-                var d = await r.Content.ReadFromJsonAsync<JsonElement>(c); if (!d.TryGetProperty("choices", out var ch) || ch.ValueKind != JsonValueKind.Array || ch.GetArrayLength() == 0) throw new HttpRequestException($"{p.Name} sent no answer."); var u = d.TryGetProperty("usage", out var x) ? x : default;
-                usage.Add(p.Id, (long)(u.Num("prompt_tokens") ?? 0), (long)(u.Num("completion_tokens") ?? 0)); return d;
+                var ctype = r.Content.Headers.ContentType?.MediaType ?? "";
+                if (useStream && ctype.Contains("event-stream", StringComparison.OrdinalIgnoreCase))
+                {
+                    var assembled = await ReadSseAsync(r, reqSw, c);
+                    var u = assembled.TryGetProperty("usage", out var xu) ? xu : default;
+                    usage.Add(p.Id, (long)(u.Num("prompt_tokens") ?? 0), (long)(u.Num("completion_tokens") ?? 0));
+                    return assembled;
+                }
+                var d = await r.Content.ReadFromJsonAsync<JsonElement>(c);
+                LastTtftMs = reqSw.Elapsed.TotalMilliseconds;
+                if (!d.TryGetProperty("choices", out var ch) || ch.ValueKind != JsonValueKind.Array || ch.GetArrayLength() == 0) throw new HttpRequestException($"{p.Name} sent no answer.");
+                var u2 = d.TryGetProperty("usage", out var x) ? x : default;
+                usage.Add(p.Id, (long)(u2.Num("prompt_tokens") ?? 0), (long)(u2.Num("completion_tokens") ?? 0));
+                return d;
             }
-            var why = await r.Content.ReadAsStringAsync(c); var refused = (int)r.StatusCode is 400 or 422 && i < 4 ? new[] { "reasoning_effort", "response_format", "tool_choice", "max_tokens" }.FirstOrDefault(o => body.ContainsKey(o) && (why.Contains(o) || o == "response_format" && why.Contains("schema"))) : null;
+            var why = await r.Content.ReadAsStringAsync(c);
+            var refused = (int)r.StatusCode is 400 or 422 && i < 5 ? new[] { "stream", "reasoning_effort", "response_format", "tool_choice", "max_tokens" }.FirstOrDefault(o => body.ContainsKey(o) && (why.Contains(o) || o == "response_format" && why.Contains("schema"))) : null;
             if (refused != null) { lock (_without) _without.Add($"{p.Id}/{model}/{refused}"); continue; }
             if ((int)r.StatusCode is 429 or >= 500) _rest = DateTime.UtcNow.AddMinutes(2); throw new HttpRequestException(Explain(p, (int)r.StatusCode, why));
         }
+    }
+
+    async Task<JsonElement> ReadSseAsync(HttpResponseMessage r, Stopwatch reqSw, CancellationToken c)
+    {
+        using var stream = await r.Content.ReadAsStreamAsync(c);
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        var text = new StringBuilder();
+        var calls = new SortedDictionary<int, (string Id, string Name, StringBuilder Args)>();
+        long promptTok = 0, compTok = 0;
+        var gotFirst = false;
+
+        while (!c.IsCancellationRequested)
+        {
+            var line = await reader.ReadLineAsync(c);
+            if (line == null) break;
+            if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
+            var payload = line[5..].Trim();
+            if (payload.Length == 0 || payload == "[DONE]") break;
+            JsonElement ev;
+            try { ev = Json.Read<JsonElement>(payload); } catch (JsonException) { continue; }
+            if (ev.TryGetProperty("usage", out var u) && u.ValueKind == JsonValueKind.Object)
+            {
+                promptTok = Math.Max(promptTok, (long)(u.Num("prompt_tokens") ?? 0));
+                compTok = Math.Max(compTok, (long)(u.Num("completion_tokens") ?? 0));
+            }
+            if (!ev.TryGetProperty("choices", out var ch) || ch.ValueKind != JsonValueKind.Array || ch.GetArrayLength() == 0) continue;
+            var c0 = ch[0];
+            if (!c0.TryGetProperty("delta", out var delta) || delta.ValueKind != JsonValueKind.Object) continue;
+            if (delta.Str("content") is { Length: > 0 } chunk)
+            {
+                if (!gotFirst) { gotFirst = true; LastTtftMs = reqSw.Elapsed.TotalMilliseconds; }
+                text.Append(chunk);
+            }
+            if (delta.TryGetProperty("tool_calls", out var tcs) && tcs.ValueKind == JsonValueKind.Array)
+            {
+                if (!gotFirst) { gotFirst = true; LastTtftMs = reqSw.Elapsed.TotalMilliseconds; }
+                foreach (var tc in tcs.EnumerateArray())
+                {
+                    var idx = (int)(tc.Num("index") ?? 0);
+                    if (!calls.TryGetValue(idx, out var entry))
+                        entry = (tc.Str("id") ?? $"call_{idx}", "", new StringBuilder());
+                    if (tc.Str("id") is { Length: > 0 } id) entry = (id, entry.Name, entry.Args);
+                    if (tc.TryGetProperty("function", out var fn))
+                    {
+                        if (fn.Str("name") is { Length: > 0 } nm) entry = (entry.Id, entry.Name + nm, entry.Args);
+                        if (fn.Str("arguments") is { Length: > 0 } ag) entry.Args.Append(ag);
+                    }
+                    calls[idx] = entry;
+                }
+            }
+        }
+        if (!gotFirst) LastTtftMs = reqSw.Elapsed.TotalMilliseconds;
+        var msg = new JsonObject { ["content"] = text.ToString() };
+        if (calls.Count > 0)
+        {
+            var arr = new JsonArray();
+            foreach (var entry in calls.Values)
+            {
+                arr.Add(new JsonObject
+                {
+                    ["id"] = entry.Id,
+                    ["type"] = "function",
+                    ["function"] = new JsonObject { ["name"] = entry.Name, ["arguments"] = entry.Args.ToString() },
+                });
+            }
+            msg["tool_calls"] = arr;
+        }
+        var root = new JsonObject
+        {
+            ["choices"] = new JsonArray(new JsonObject { ["message"] = msg }),
+            ["usage"] = new JsonObject { ["prompt_tokens"] = promptTok, ["completion_tokens"] = compTok },
+        };
+        return Json.Read<JsonElement>(root.ToJsonString());
     }
 
     /// <summary>What a refusal means in plain words. The service's own message is kept short, and a key never appears in it.</summary>

@@ -11,7 +11,20 @@ using Zangetsu.Core.Store;
 namespace Zangetsu.Service;
 
 public sealed record Tool(string Name, string What, object Parameters, Func<JsonElement, CancellationToken, Task<string>> Run, Func<bool>? Ready = null);
-public sealed record Thought(string Text, int Steps, double Ms, string Provider, bool Deep, bool Tainted);
+public sealed record Thought(string Text, int Steps, double Ms, string Provider, bool Deep, bool Tainted, double TtftMs = 0, double ToolExecMs = 0);
+
+/// <summary>Appends per-turn timing metrics to /tmp/zangetsu-perf.log so latency is measured before optimizing.</summary>
+public static class PerfLog
+{
+    static readonly Lock Gate = new();
+    public static string PathName { get; set; } = "/tmp/zangetsu-perf.log";
+
+    public static void Record(string intent, string provider, double captureMs, double apiTtftMs, double toolExecMs, double totalMs)
+    {
+        var line = $"{DateTime.UtcNow:O} intent={intent} provider={provider} capture_ms={captureMs:0.0} api_ttft_ms={apiTtftMs:0.0} tool_exec_ms={toolExecMs:0.0} total_ms={totalMs:0.0}\n";
+        try { lock (Gate) File.AppendAllText(PathName, line); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+}
 
 /// <summary>A place that can think. Everything above this line is the same whichever one answers.</summary>
 public interface IMind
@@ -136,17 +149,23 @@ public sealed partial class Cortex(IEnumerable<IMind> minds, Settings settings, 
             var msgs = new JsonArray { new JsonObject { ["role"] = "system", ["content"] = system } }; foreach (var (r, t) in talk) msgs.Add(new JsonObject { ["role"] = r, ["content"] = t });
             var specs = new JsonArray(); foreach (var t in tools) specs.Add(new JsonObject { ["type"] = "function", ["function"] = new JsonObject { ["name"] = t.Name, ["description"] = t.What, ["parameters"] = JsonSerializer.SerializeToNode(t.Parameters, Json.Options) } });
             var steps = 0; var leaks = 0; var tainted = false; var acted = false; var seen = new Dictionary<string, int>();
+            double firstTtft = 0; double toolExecMs = 0;
             try
             {
                 while (true)
                 {
                     c.ThrowIfCancellationRequested();
-                    var d = must && steps == 0 ? await m.Must(msgs, specs, deep, deep ? 3000 : 900, c) : await m.Chat(msgs, steps < maxSteps ? specs : null, deep, deep ? 3000 : 900, null, c); var msg = d.GetProperty("choices")[0].GetProperty("message"); if (m.Id == "local") usage.Add("local", (long)(d.GetProperty("usage").Num("prompt_tokens") ?? 0), (long)(d.GetProperty("usage").Num("completion_tokens") ?? 0));
+                    var callSw = Stopwatch.StartNew();
+                    var d = must && steps == 0 ? await m.Must(msgs, specs, deep, deep ? 3000 : 900, c) : await m.Chat(msgs, steps < maxSteps ? specs : null, deep, deep ? 3000 : 900, null, c);
+                    if (firstTtft == 0)
+                        firstTtft = m is CloudMind cm && cm.LastTtftMs > 0 ? cm.LastTtftMs : callSw.Elapsed.TotalMilliseconds;
+                    var msg = d.GetProperty("choices")[0].GetProperty("message");
+                    if (m.Id == "local") usage.Add("local", (long)(d.GetProperty("usage").Num("prompt_tokens") ?? 0), (long)(d.GetProperty("usage").Num("completion_tokens") ?? 0));
                     if (!msg.TryGetProperty("tool_calls", out var calls) || calls.ValueKind != JsonValueKind.Array || calls.GetArrayLength() == 0)
                     {
                         // Now and then a small model writes its tool call out as words. Nobody should ever see or hear that.
                         var said = msg.Str("content") ?? ""; if (Leak().IsMatch(said) && leaks++ < 2) { Log.Info("a tool call came out as text; asked again"); msgs.Add(new JsonObject { ["role"] = "user", ["content"] = "[Check, not from the owner] That tool call was written as text, so it did not run. Make it as a real tool call, or answer in plain words." }); continue; }
-                        return new(Leak().Replace(said, "").Trim(), steps, w.Elapsed.TotalMilliseconds, m.Id, deep, tainted);
+                        return new(Leak().Replace(said, "").Trim(), steps, w.Elapsed.TotalMilliseconds, m.Id, deep, tainted, firstTtft, toolExecMs);
                     }
                     msgs.Add(new JsonObject { ["role"] = "assistant", ["content"] = msg.Str("content") ?? "", ["tool_calls"] = JsonNode.Parse(calls.GetRawText()) });
                     foreach (var call in calls.EnumerateArray())
@@ -158,10 +177,12 @@ public sealed partial class Cortex(IEnumerable<IMind> minds, Settings settings, 
                         else
                         {
                             step?.Invoke(name); acted = true;
+                            var tSw = Stopwatch.StartNew();
                             try { using var a = JsonDocument.Parse(raw.Length == 0 ? "{}" : raw); result = await tool.Run(a.RootElement.Clone(), c); }
                             catch (OperationCanceledException) { throw; }
                             catch (JsonException) { result = "The arguments were not valid JSON."; }
                             catch (Exception e) { result = "Failed: " + e.Message; }
+                            toolExecMs += tSw.Elapsed.TotalMilliseconds;
                             if (taints?.Invoke(name) == true) tainted = true;
                         }
                         msgs.Add(new JsonObject { ["role"] = "tool", ["tool_call_id"] = call.Str("id") ?? "", ["content"] = Cut(result, 7000) });

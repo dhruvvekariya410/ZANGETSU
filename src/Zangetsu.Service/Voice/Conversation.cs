@@ -31,7 +31,11 @@ public sealed class Conversation : IVoice, IDisposable
         k.Events.Subscribe("settings.changed", e => { if (e.Payload.Str("key") is "voice.wake" or "voice.always" or "mute") Arm(); return Task.CompletedTask; });
     }
 
-    public object Status() => new { state = State, provider = Provider, liveModel = _live?.Model, liveConnectMs = _live?.ConnectMs, fallback = _why.Length > 0 ? _why : null, microphone = _mic.Running ? _mic.Name : null, echoCancellation = _mic.Echo, wakeWord = _wake, alwaysListen = AlwaysListen, recogniser = Whisper.Installed ? _asr.Running ? "running" : "ready" : "not installed", offlineVoice = _local.Available ? "kokoro" : "windows", latency = Latency() };
+    public object Status() => new { state = State, provider = Provider, liveModel = _live?.Model, liveConnectMs = _live?.ConnectMs, fallback = _why.Length > 0 ? _why : null, microphone = _mic.Running ? _mic.Name : null, echoCancellation = _mic.Echo,
+#if !WINDOWS
+        aecStatus = LinuxAec.Status,
+#endif
+        wakeWord = _wake, alwaysListen = AlwaysListen, recogniser = Whisper.Installed ? _asr.Running ? "running" : "ready" : "not installed", offlineVoice = _local.Available ? "kokoro" : "windows", latency = Latency() };
     /// <summary>Medians and worst cases of what was really measured in this run.</summary>
     object Latency() { lock (_lat) return _lat.GroupBy(x => x.Stage).ToDictionary(g => g.Key, g => { var o = g.Select(x => x.Ms).Order().ToArray(); return new { n = o.Length, median = Math.Round(o[o.Length / 2]), p95 = Math.Round(o[Math.Min(o.Length - 1, (int)(o.Length * .95))]) }; }); }
     void Took(string stage, double ms) { lock (_lat) { _lat.Enqueue((stage, ms)); while (_lat.Count > 600) _lat.Dequeue(); } k.Events.Publish("voice.latency", new { stage, ms = Math.Round(ms), provider = Provider }); }
@@ -115,7 +119,8 @@ public sealed class Conversation : IVoice, IDisposable
     void Began()
     {
         _speechAt = DateTime.UtcNow;
-        if (AlwaysListen && State == Talk.Listening && _live?.Open != true && Cloud && DateTime.UtcNow > _rest) { _held = [.. _past]; _ = Task.Run(Live); }
+        var allowCloudNow = AlwaysListen && State == Talk.Listening && (!_wake || DateTime.UtcNow <= _until);
+        if (allowCloudNow && _live?.Open != true && Cloud && DateTime.UtcNow > _rest) { _held = [.. _past]; _ = Task.Run(Live); }
         if (State == Talk.Thinking && _busy) { _turn.Cancel(); return; } if (State != Talk.Speaking) return;
         if (!_mic.Echo && !k.Settings.Flag("voice.headphones") && _out.Level > .02f) return;
         var w = Stopwatch.StartNew(); Hush(); Took("interrupt", w.Elapsed.TotalMilliseconds); Set(Talk.Listening); _until = DateTime.UtcNow.AddSeconds(9);

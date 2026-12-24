@@ -25,14 +25,22 @@ if [[ $WHAT == core || $WHAT == all ]]; then
   get $S/tts-models/kokoro-multi-lang-v1_0.tar.bz2 $M/tmp/kokoro.tar.bz2 && tar -xjf $M/tmp/kokoro.tar.bz2 -C $M/audio
 fi
 if [[ $WHAT == reason || $WHAT == all ]]; then
-  get $GH/ggml-org/llama.cpp/releases/download/$LLAMA/llama-$LLAMA-bin-win-cuda-13.5-x64.zip $M/tmp/llama.zip
-  get $GH/ggml-org/llama.cpp/releases/download/$LLAMA/cudart-llama-bin-win-cuda-13.5-x64.zip $M/tmp/cudart.zip
-  [ -f $M/bin/llama/llama-server.exe ] || { mkdir -p $M/bin/llama; unzip -oq $M/tmp/llama.zip -d $M/bin/llama; unzip -oq $M/tmp/cudart.zip -d $M/bin/llama; }
-  get $HF/google/gemma-4-12B-it-qat-q4_0-gguf/resolve/main/gemma-4-12b-it-qat-q4_0.gguf $M/llm/gemma-4-12b-it-qat-q4_0.gguf
+  if [[ "$(uname -s)" == "Linux" ]]; then
+    echo "skip  reason (Windows CUDA llama-server binary; not offered on Linux. Use Online AI or 'small' instead.)"
+  else
+    get $GH/ggml-org/llama.cpp/releases/download/$LLAMA/llama-$LLAMA-bin-win-cuda-13.5-x64.zip $M/tmp/llama.zip
+    get $GH/ggml-org/llama.cpp/releases/download/$LLAMA/cudart-llama-bin-win-cuda-13.5-x64.zip $M/tmp/cudart.zip
+    [ -f $M/bin/llama/llama-server.exe ] || { mkdir -p $M/bin/llama; unzip -oq $M/tmp/llama.zip -d $M/bin/llama; unzip -oq $M/tmp/cudart.zip -d $M/bin/llama; }
+    get $HF/google/gemma-4-12B-it-qat-q4_0-gguf/resolve/main/gemma-4-12b-it-qat-q4_0.gguf $M/llm/gemma-4-12b-it-qat-q4_0.gguf
+  fi
 fi
 if [[ $WHAT == voice || $WHAT == all ]]; then
-  get $HF/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin $M/asr/ggml-large-v3-turbo-q5_0.bin
-  get $GH/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-win-cuda-12.4.0-x64.zip $M/tmp/whisper.zip
-  [ -d $M/bin/whisper ] || { mkdir -p $M/bin/whisper; unzip -oq $M/tmp/whisper.zip -d $M/bin/whisper; }
+  if [[ "$(uname -s)" == "Linux" ]]; then
+    echo "skip  voice (Windows CUDA whisper-server binary; not offered on Linux. Use 'small' + Gemini Live instead.)"
+  else
+    get $HF/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin $M/asr/ggml-large-v3-turbo-q5_0.bin
+    get $GH/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-win-cuda-12.4.0-x64.zip $M/tmp/whisper.zip
+    [ -d $M/bin/whisper ] || { mkdir -p $M/bin/whisper; unzip -oq $M/tmp/whisper.zip -d $M/bin/whisper; }
+  fi
 fi
 echo "done  $(du -sh $M | cut -f1) in $M"; df -h . | tail -1

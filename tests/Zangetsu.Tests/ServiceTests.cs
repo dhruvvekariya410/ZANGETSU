@@ -193,4 +193,25 @@ public class ServiceTests : IDisposable
         Assert.Contains("image_url", lastMsg.GetRawText());
         Assert.Contains("data:image/jpeg;base64,AAAA", lastMsg.GetRawText());
     }
+
+    [Fact] public void PerfLog_records_capture_ttft_tool_and_total_timings()
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), $"zangetsu-perf-test-{Guid.NewGuid():n}.log");
+        var prev = PerfLog.PathName;
+        PerfLog.PathName = tmp;
+        try
+        {
+            PerfLog.Record("deep", "gemini", 42.5, 310.2, 18.7, 405.9);
+            var text = File.ReadAllText(tmp);
+            Assert.Contains("capture_ms=42.5", text);
+            Assert.Contains("api_ttft_ms=310.2", text);
+            Assert.Contains("tool_exec_ms=18.7", text);
+            Assert.Contains("total_ms=405.9", text);
+        }
+        finally
+        {
+            PerfLog.PathName = prev;
+            if (File.Exists(tmp)) File.Delete(tmp);
+        }
+    }
 }

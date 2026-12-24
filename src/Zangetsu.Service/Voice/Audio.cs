@@ -154,6 +154,70 @@ public static class Devices
 
 public interface IMic : IDisposable { event Action<float[]>? Heard; void Start(); void Stop(); bool Running { get; } bool Echo { get; } string Name { get; } }
 
+/// <summary>Detects or loads PulseAudio/PipeWire module-echo-cancel on Linux so barge-in works without headphones.</summary>
+public static class LinuxAec
+{
+    public static string? Source { get; private set; }
+    public static string? Sink { get; private set; }
+    public static string Status { get; private set; } = "unchecked";
+    static bool _attempted;
+
+    public static bool EnsureLoaded()
+    {
+        if (Source != null && Sink != null) return true;
+        if (_attempted) return Source != null;
+        _attempted = true;
+        if (!Zangetsu.Hands.PlatformInfo.HasTool("pactl"))
+        {
+            Status = "unavailable (pactl not installed)";
+            return false;
+        }
+        var (sc, sources, _) = Zangetsu.Hands.PlatformInfo.Run("pactl", ["list", "sources", "short"], 2000);
+        var (kc, sinks, _) = Zangetsu.Hands.PlatformInfo.Run("pactl", ["list", "sinks", "short"], 2000);
+        Source = FindAecName(sc == 0 ? sources : "");
+        Sink = FindAecName(kc == 0 ? sinks : "");
+        if (Source != null && Sink != null)
+        {
+            Status = $"active ({Source})";
+            return true;
+        }
+        // Try loading module-echo-cancel (webrtc preferred, fallback to default)
+        var r = Zangetsu.Hands.PlatformInfo.Run("pactl", ["load-module", "module-echo-cancel", "aec_method=webrtc", "source_name=zangetsu_aec_src", "sink_name=zangetsu_aec_sink"], 3000);
+        if (r.Code != 0)
+            r = Zangetsu.Hands.PlatformInfo.Run("pactl", ["load-module", "module-echo-cancel", "source_name=zangetsu_aec_src", "sink_name=zangetsu_aec_sink"], 3000);
+        if (r.Code == 0)
+        {
+            var (sc2, s2, _) = Zangetsu.Hands.PlatformInfo.Run("pactl", ["list", "sources", "short"], 2000);
+            var (kc2, k2, _) = Zangetsu.Hands.PlatformInfo.Run("pactl", ["list", "sinks", "short"], 2000);
+            Source = FindAecName(sc2 == 0 ? s2 : "");
+            Sink = FindAecName(kc2 == 0 ? k2 : "");
+            if (Source != null)
+            {
+                Status = $"loaded ({Source}{(Sink != null ? " / " + Sink : "")})";
+                return true;
+            }
+        }
+        Status = $"unavailable ({(r.Err.Length > 0 ? r.Err : "module-echo-cancel failed to load")})";
+        return false;
+    }
+
+    static string? FindAecName(string shortList)
+    {
+        foreach (var line in shortList.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var cols = line.Split('\t');
+            if (cols.Length < 2) continue;
+            var name = cols[1].Trim();
+            if (name.Contains("echo-cancel", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("echo_cancel", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("zangetsu_aec", StringComparison.OrdinalIgnoreCase) ||
+                name.Contains("webrtc", StringComparison.OrdinalIgnoreCase))
+                return name;
+        }
+        return null;
+    }
+}
+
 /// <summary>Linux microphone capture at 16 kHz mono s16le using pw-cat (PipeWire) or parec (PulseAudio).</summary>
 public sealed class Mic(Func<string?> device) : IMic
 {
@@ -172,6 +236,7 @@ public sealed class Mic(Func<string?> device) : IMic
         return !string.IsNullOrEmpty(name) &&
             (name.Contains("echo-cancel", StringComparison.OrdinalIgnoreCase)
              || name.Contains("echo_cancel", StringComparison.OrdinalIgnoreCase)
+             || name.Contains("zangetsu_aec", StringComparison.OrdinalIgnoreCase)
              || name.Contains("webrtc", StringComparison.OrdinalIgnoreCase)
              || name.Contains("aec", StringComparison.OrdinalIgnoreCase));
     }
@@ -184,6 +249,8 @@ public sealed class Mic(Func<string?> device) : IMic
         if (pw == null && pa == null) throw new InvalidOperationException("No PipeWire (pw-cat) or PulseAudio (parec) recorder is installed.");
         var psi = pw != null ? new System.Diagnostics.ProcessStartInfo(pw) { UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true } : new System.Diagnostics.ProcessStartInfo(pa!) { UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true };
         var target = device();
+        if (string.IsNullOrEmpty(target) && LinuxAec.EnsureLoaded() && LinuxAec.Source != null)
+            target = LinuxAec.Source;
         Echo = IsEchoCancelledSource(target);
         if (pw != null)
         {
@@ -253,6 +320,7 @@ public sealed class Speaker(Func<string?> device, Func<double> volume) : ISpeake
             if (pw == null && pa == null) throw new InvalidOperationException("No PipeWire (pw-cat) or PulseAudio (paplay) player is installed.");
             var psi = new System.Diagnostics.ProcessStartInfo(pw ?? pa!) { UseShellExecute = false, RedirectStandardInput = true, CreateNoWindow = true };
             var target = device();
+            if (string.IsNullOrEmpty(target) && LinuxAec.Sink != null) target = LinuxAec.Sink;
             if (pw != null) { foreach (var a in new[] { "--playback", "--rate", Rate.ToString(), "--channels", "1", "--format", "s16", "-" }) psi.ArgumentList.Add(a); if (!string.IsNullOrEmpty(target)) { psi.ArgumentList.Add("--target"); psi.ArgumentList.Add(target); } }
             else { foreach (var a in new[] { "--raw", $"--rate={Rate}", "--channels=1", "--format=s16le" }) psi.ArgumentList.Add(a); if (!string.IsNullOrEmpty(target)) psi.ArgumentList.Add($"--device={target}"); }
             p = System.Diagnostics.Process.Start(psi); if (p == null) return;

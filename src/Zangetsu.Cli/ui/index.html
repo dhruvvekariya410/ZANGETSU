@@ -572,11 +572,17 @@
       </div>
       <div class="card">
         <div class="row between">
-          <strong>Routing &amp; Privacy</strong>
+          <div class="row" style="gap:8px;">
+            <strong>Routing &amp; Privacy</strong>
+            <span class="badge warn" id="online-ai-badge">Online AI: OFF</span>
+          </div>
           <div class="row">
             <label class="sw"><input type="checkbox" id="chk-mind-cloud" /> Enable Online AI</label>
             <label class="sw"><input type="checkbox" id="chk-cloud-private" /> Allow private mail/memory</label>
           </div>
+        </div>
+        <div id="online-ai-warn" class="note-box" style="margin-top:6px;border-color:rgba(245,158,11,0.45);display:none;">
+          <strong>Online AI is currently OFF.</strong> Questions that need reasoning or screen vision won't reach Gemini until you save a key and enable Online AI above.
         </div>
         <div class="row" style="margin-top:6px;">
           <label class="muted" style="font-size:12px;">Active provider</label>
@@ -1873,7 +1879,13 @@
       try {
         const [settings, ai] = await Promise.all([api("settings"), api("ai")]);
         uiState.settings = settings || {};
-        $("chk-mind-cloud").checked = settings["mind.cloud"] === "true";
+        const cloudOn = settings["mind.cloud"] === "true";
+        $("chk-mind-cloud").checked = cloudOn;
+        if ($("online-ai-badge")) {
+          $("online-ai-badge").textContent = cloudOn ? "Online AI: ON" : "Online AI: OFF";
+          $("online-ai-badge").className = "badge " + (cloudOn ? "ok" : "warn");
+        }
+        if ($("online-ai-warn")) $("online-ai-warn").style.display = cloudOn ? "none" : "block";
         $("chk-cloud-private").checked = settings["cloud.private"] === "true";
         $("inp-day-cap").value = settings["cloud.day"] || "200";
         $("sel-voice-provider").value = settings["voice.provider"] || "gemini";
@@ -1910,7 +1922,7 @@
       } catch (e) { toast(e.message, true); }
     }
 
-    window.saveKey = async (id, secName) => { const inp = $("key-" + id), val = inp.value.trim(); if (!val) { toast("Paste a key first.", true); return; } try { await api("secret.set", { name: secName, value: val }); inp.value = ""; if (id === "custom" && $("url-custom")) await api("settings.set", { key: "cloud.url", value: $("url-custom").value.trim() }); toast(`Saved ${secName} locally.`); playCue("done"); loadSettingsAndAi(); } catch (e) { toast(e.message, true); } };
+    window.saveKey = async (id, secName) => { const inp = $("key-" + id), val = inp.value.trim(); if (!val) { toast("Paste a key first.", true); return; } try { await api("secret.set", { name: secName, value: val }); inp.value = ""; if (id === "custom" && $("url-custom")) await api("settings.set", { key: "cloud.url", value: $("url-custom").value.trim() }); if (uiState.settings["mind.cloud"] !== "true" && confirm(`Saved ${secName}. Turn ON Online AI now with ${id}?`)) { await api("settings.set", { key: "cloud.provider", value: id }); await api("settings.set", { key: "mind.cloud", value: "true" }); } toast(`Saved ${secName} locally.`); playCue("done"); loadSettingsAndAi(); } catch (e) { toast(e.message, true); } };
     window.clearKey = async secName => { if (!confirm(`Remove '${secName}'?`)) return; try { await api("secret.set", { name: secName, value: "" }); toast("Key removed."); loadSettingsAndAi(); } catch (e) { toast(e.message, true); } };
     window.saveModel = async id => { const m = $("model-" + id).value.trim(); try { if (id === "custom" && $("url-custom")) await api("settings.set", { key: "cloud.url", value: $("url-custom").value.trim() }); await api("settings.set", { key: "cloud.model." + id, value: m }); toast(`Model set to ${m || "(default)"}.`); } catch (e) { toast(e.message, true); } };
     window.testProvider = async id => { const out = $("test-" + id); out.textContent = "Testing…"; try { if (id === "custom" && $("url-custom")) await api("settings.set", { key: "cloud.url", value: $("url-custom").value.trim() }); const m = await api("ai.models", { id }); if (m.suggested && !$("model-" + id).value.trim()) { $("model-" + id).value = m.suggested; await api("settings.set", { key: "cloud.model." + id, value: m.suggested }); } const t = await api("ai.try", { id }); out.textContent = `OK · ${t.model} · ${t.ms} ms · tools: ${t.tools ? "yes" : "no"}`; playCue("done"); } catch (e) { out.textContent = "Failed: " + e.message; playCue("warn"); } };
