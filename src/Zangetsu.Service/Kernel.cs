@@ -80,17 +80,19 @@ public sealed class Kernel : IDisposable
         Briefer = new(Settings, Db, Clock); Attention = new(Db, Settings, Clock); Keeper = new(Settings, Attention, Clock); Predictor = new(Memory); Secrets = new(Path.Combine(data, "secrets")); Usage = new(Db, Settings, Clock);
         if (Settings.Get("models.folder") is { Length: > 0 } models && Directory.Exists(models)) Paths.Models = models; Cloud = new(Settings, Secrets, Usage); Local = new(Settings); Local.Loading += () => { if (Clock.Now < TalkingUntil) Core("step", "Loading the local model"); }; Cortex = new(minds?.Invoke(this) ?? [Local, Cloud], Settings, Usage);
         Pipe = new(Handle); Pipe.Failed += (w, e) => Log.Error("pipe " + w, e); Events.Failed += (w, e) => Log.Error("event " + w, e);
-        Hands = new(new PipePointer(Pipe)); Assistant = new(this); Explainer = new(this); Chats = new(this); Workflows = new(this); Reminders = new(this); MoreTools.AddRange(Chats.Tools());
+        Hands = new(new PipePointer(Pipe, (name, payload) => PointerTap?.Invoke(name, payload))); Assistant = new(this); Explainer = new(this); Chats = new(this); Workflows = new(this); Reminders = new(this); MoreTools.AddRange(Chats.Tools());
     }
 
-    sealed class PipePointer(PipeServer pipe) : IPointer
+    public Action<string, object?>? PointerTap { get; set; }
+
+    sealed class PipePointer(PipeServer pipe, Action<string, object?> tap) : IPointer
     {
         (int X, int Y)? _at;
-        public int Move(int x, int y) { var d = _at is { } a ? Math.Sqrt(Math.Pow(a.X - x, 2) + Math.Pow(a.Y - y, 2)) : 900; _at = (x, y); var ms = (int)Math.Clamp(190 + d * .34, 190, 720); pipe.Broadcast("pointer.move", new { x, y, ms }); return pipe.Clients == 0 ? 0 : ms; }
-        public void Press() { pipe.Broadcast("pointer.press"); pipe.Broadcast("sound", new { name = "tick" }); }
-        public void Scroll(int x, int y, bool down) => pipe.Broadcast("pointer.scroll", new { x, y, down });
-        public void Mark(string kind, Target t, string? label) => pipe.Broadcast("pointer.mark", new { kind, x = t.X, y = t.Y, w = t.W, h = t.H, label = string.Equals(label, t.Name, StringComparison.OrdinalIgnoreCase) ? null : label }); // a label that repeats the button says nothing
-        public void Clear() { _at = null; pipe.Broadcast("pointer.clear"); }
+        public int Move(int x, int y) { var d = _at is { } a ? Math.Sqrt(Math.Pow(a.X - x, 2) + Math.Pow(a.Y - y, 2)) : 900; _at = (x, y); var ms = (int)Math.Clamp(190 + d * .34, 190, 720); var p = new { x, y, ms }; pipe.Broadcast("pointer.move", p); tap("pointer.move", p); return pipe.Clients == 0 && tap == null ? 0 : ms; }
+        public void Press() { pipe.Broadcast("pointer.press"); pipe.Broadcast("sound", new { name = "tick" }); tap("pointer.press", null); }
+        public void Scroll(int x, int y, bool down) { var p = new { x, y, down }; pipe.Broadcast("pointer.scroll", p); tap("pointer.scroll", p); }
+        public void Mark(string kind, Target t, string? label) { var p = new { kind, x = t.X, y = t.Y, w = t.W, h = t.H, label = string.Equals(label, t.Name, StringComparison.OrdinalIgnoreCase) ? null : label }; pipe.Broadcast("pointer.mark", p); tap("pointer.mark", p); }
+        public void Clear() { _at = null; pipe.Broadcast("pointer.clear"); tap("pointer.clear", new { now = false }); }
     }
 
     public WorkTime Time => new(Routine.From(Settings), Busy);

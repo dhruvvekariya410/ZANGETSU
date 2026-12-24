@@ -30,7 +30,7 @@ static class UiServer
         "grants", "grants.set", "capabilities", "usage",
         "workflows", "workflows.forget",
         "chats", "chats.forget",
-        "screen.info", "screen.ocr",
+        "screen.info", "screen.ocr", "pointer.test",
         "audio", "quit",
     };
 

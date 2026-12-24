@@ -688,7 +688,10 @@
           </div>
           <div class="row">
             <button id="btn-snap-screen" class="primary">Snap &amp; Read Screen Locally</button>
+            <button id="btn-test-pointer">Test AI Cursor</button>
+            <span class="badge" id="pointer-badge">cursor: checking…</span>
           </div>
+          <div class="muted" id="pointer-note" style="font-size:11px;"></div>
           <div id="screen-ocr-out" class="muted mono" style="font-size:11px;white-space:pre-wrap;max-height:92px;overflow-y:auto;"></div>
         </div>
       </div>
@@ -1797,6 +1800,11 @@
         $("screen-session-badge").className = "badge " + (s.canCaptureBackground ? "ok" : "warn");
         $("screen-note").textContent = s.note || "";
         $("chk-screen-watch").checked = !!s.watching;
+        if (s.pointer) {
+          $("pointer-badge").textContent = s.pointer.ready ? "cursor: ready" : "cursor: Xorg needed";
+          $("pointer-badge").className = "badge " + (s.pointer.ready ? "ok" : "warn");
+          $("pointer-note").textContent = s.pointer.note || "";
+        }
         if (s.last && (s.last.app || s.last.title)) {
           $("screen-ocr-out").textContent = `Last seen: ${s.last.app} — ${s.last.title}` + (s.last.snippet ? `\n${s.last.snippet}` : "");
         }
@@ -1942,6 +1950,12 @@
         $("screen-ocr-out").textContent = (r.ok ? `[${r.app || "screen"}] ${r.title || ""}\n${r.text || ""}` : `Failed: ${r.note}`) + (r.ok && r.note ? `\n(${r.note})` : "");
         toast(r.ok ? "Screen read locally." : r.note, !r.ok);
       } catch (e) { $("screen-ocr-out").textContent = e.message; toast(e.message, true); }
+    });
+    $("btn-test-pointer").addEventListener("click", async () => {
+      try {
+        const r = await api("pointer.test");
+        toast(r.note || (r.ok ? "AI cursor test complete." : "AI cursor unavailable."), !r.ok);
+      } catch (e) { toast(e.message, true); }
     });
 
     $("btn-save-routing").addEventListener("click", async () => {

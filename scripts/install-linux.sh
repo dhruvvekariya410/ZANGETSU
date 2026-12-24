@@ -131,3 +131,5 @@ PY
 fi
 
 echo "ZANGETSU desktop app installed! Launch it from your app menu, Desktop icon, or $ROOT/ui.sh"
+echo "Optional (for full BANKAI X11 cursor, OCR clicking & minimized screen reading on 'Zorin Desktop on Xorg'):"
+echo "  sudo apt install -y xdotool wmctrl scrot tesseract-ocr python3-gi gir1.2-gtk-3.0 python3-cairo"

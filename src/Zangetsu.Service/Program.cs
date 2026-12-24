@@ -80,9 +80,10 @@ public sealed class Host : IDisposable
         k.On("screen.info", _ =>
         {
 #if WINDOWS
-            return Task.FromResult<object?>(new { session = "win32", canTrackWindows = true, canCaptureBackground = true, screenshotTool = "dxgi/gdi", hasTesseract = false, note = "Windows desktop awareness is active.", watching = k.Settings.Flag("screen.watch"), last = _lastScreen });
+            return Task.FromResult<object?>(new { session = "win32", canTrackWindows = true, canCaptureBackground = true, screenshotTool = "dxgi/gdi", hasTesseract = false, note = "Windows desktop awareness is active.", watching = k.Settings.Flag("screen.watch", true), last = _lastScreen, pointer = new { ready = true, hasXdotool = true, hasGtk = true, note = "Windows DirectComposition AI cursor ready." } });
 #else
             var el = Json.Element(Ocr.ScreenInfo());
+            var ptr = LinuxPointerOverlay.Info();
             return Task.FromResult<object?>(new
             {
                 session = el.Str("session"),
@@ -91,16 +92,29 @@ public sealed class Host : IDisposable
                 screenshotTool = el.Str("screenshotTool"),
                 hasTesseract = el.Bool("hasTesseract") == true,
                 note = el.Str("note"),
-                watching = k.Settings.Flag("screen.watch"),
+                watching = k.Settings.Flag("screen.watch", true),
                 last = _lastScreen,
+                pointer = ptr,
             });
 #endif
         });
         k.On("screen.ocr", async _ => await CaptureScreenText(_stop.Token));
+        k.On("pointer.test", async _ => await TestPointer(_stop.Token));
+#if !WINDOWS
+        _pointer = new LinuxPointerOverlay();
+        k.PointerTap = (name, payload) => _pointer?.Send(name, payload);
+#endif
         // Start in SHIKAI standby (halted mode) so nothing acts until the owner unleashes BANKAI.
         if (Environment.GetEnvironmentVariable("ZANGETSU_START_ACTIVE") != "1")
             k.Guardian.EmergencyStop("startup");
+#if !WINDOWS
+        _pointer?.Send("pointer.mode", new { bankai = !k.Guardian.Halted });
+#endif
     }
+
+#if !WINDOWS
+    readonly LinuxPointerOverlay? _pointer;
+#endif
 
     static void OpenUrl(string url)
     {
@@ -156,8 +170,54 @@ public sealed class Host : IDisposable
     }
 
     object? _lastScreen;
-    public void Emergency(string how) { k.Guardian.EmergencyStop(how); k.Assistant.Interrupt(); _lastScreen = null; k.Pipe.Broadcast("halted", new { halted = true, mode = "shikai" }); k.Pipe.Broadcast("clear"); k.Pipe.Broadcast("pointer.clear", new { now = true }); k.Pipe.Broadcast("sound", new { name = "dismiss" }); k.Show(new("notice", [new Notice("SHIKAI standby active (halted mode). Actions are paused. Press Shift+Ctrl+Alt+C or click the mode switch to unleash BANKAI.", "normal")], null, 12)); }
-    public void ResumeNow(string how) { k.Guardian.Resume(Origin.Owner); k.Pipe.Broadcast("halted", new { halted = false, mode = "bankai" }); k.Pipe.Broadcast("sound", new { name = "done" }); k.Show(new("notice", [new Notice("BANKAI — Tensa Zangetsu unleashed! Full active mode is ON.", "good")], null, 6)); }
+    public void Emergency(string how)
+    {
+        k.Guardian.EmergencyStop(how); k.Assistant.Interrupt(); _lastScreen = null;
+#if !WINDOWS
+        _pointer?.Send("pointer.mode", new { bankai = false });
+        _pointer?.Send("pointer.clear", new { now = true });
+#endif
+        k.Pipe.Broadcast("halted", new { halted = true, mode = "shikai" }); k.Pipe.Broadcast("clear"); k.Pipe.Broadcast("pointer.clear", new { now = true }); k.Pipe.Broadcast("sound", new { name = "dismiss" });
+        k.Show(new("notice", [new Notice("SHIKAI standby active (halted mode). Actions are paused. Press Shift+Ctrl+Alt+C or click the mode switch to unleash BANKAI.", "normal")], null, 12));
+    }
+
+    public void ResumeNow(string how)
+    {
+        k.Guardian.Resume(Origin.Owner);
+#if !WINDOWS
+        _pointer?.Send("pointer.mode", new { bankai = true });
+#endif
+        k.Pipe.Broadcast("halted", new { halted = false, mode = "bankai" }); k.Pipe.Broadcast("sound", new { name = "done" });
+        k.Show(new("notice", [new Notice("BANKAI — Tensa Zangetsu unleashed! Full active mode is ON.", "good")], null, 6));
+    }
+
+    async Task<object> TestPointer(CancellationToken c)
+    {
+#if WINDOWS
+        var t = new Target("ZANGETSU AI Cursor", "button", 420, 260, 180, 44, 1, "test");
+        k.Pipe.Broadcast("pointer.move", new { x = 510, y = 282, ms = 360 });
+        await Task.Delay(380, c);
+        k.Pipe.Broadcast("pointer.mark", new { kind = "ring", x = t.X, y = t.Y, w = t.W, h = t.H, label = t.Name });
+        k.Pipe.Broadcast("pointer.press");
+        await Task.Delay(900, c);
+        k.Pipe.Broadcast("pointer.clear", new { now = false });
+        return new { ok = true, note = "Cursor demo sent to Windows overlay." };
+#else
+        var info = Json.Element(LinuxPointerOverlay.Info());
+        if (info.Bool("ready") != true)
+            return new { ok = false, note = info.Str("note") ?? "Linux AI cursor overlay is not ready." };
+        _pointer!.Send("pointer.mode", new { bankai = !k.Guardian.Halted });
+        _pointer.Send("pointer.move", new { x = 280, y = 220, ms = 340 });
+        await Task.Delay(380, c);
+        _pointer.Send("pointer.move", new { x = 620, y = 340, ms = 420 });
+        await Task.Delay(440, c);
+        _pointer.Send("pointer.mark", new { kind = "ring", x = 530, y = 316, w = 180, h = 48, label = k.Guardian.Halted ? "SHIKAI Cursor" : "BANKAI Cursor" });
+        _pointer.Send("pointer.press", null);
+        await Task.Delay(1100, c);
+        _pointer.Send("pointer.clear", new { now = false });
+        return new { ok = true, note = "AI cursor demo completed on your X11 desktop." };
+#endif
+    }
 
     async Task<object> CaptureScreenText(CancellationToken c)
     {
@@ -209,7 +269,7 @@ public sealed class Host : IDisposable
     {
         var now = k.Clock.Now; if (now - _wordsAt > TimeSpan.FromMinutes(5)) { _words = k.ProjectWords(); _wordsAt = now; }
         var p = k.Presence = k.Eyes.Look(_words, now); var mode = k.Attention.Mode(p).Mode; if (p.IdleSeconds > 600) _left = now;
-        if (k.Settings.Flag("screen.watch") && !k.Guardian.Halted && mode is not (Quiet.Recording or Quiet.Privacy) && p.Activity.Window is { } win && (win.App.Length > 0 || win.Title.Length > 0))
+        if (k.Settings.Flag("screen.watch", true) && !k.Guardian.Halted && mode is not (Quiet.Recording or Quiet.Privacy) && p.Activity.Window is { } win && (win.App.Length > 0 || win.Title.Length > 0))
             _lastScreen = new { app = win.App, title = win.Title, at = now, kind = p.Activity.Kind.ToString().ToLowerInvariant() };
         var heavy = mode is Quiet.Gaming or Quiet.Recording ? k.Attention.Mode(p).Why ?? "you asked for quiet" : p.RenderingNow && k.Settings.Flag("yield.render") ? "a render is running" : null;
         if (heavy != k.Local.Suspended) { k.Local.Suspend(heavy); k.Events.Publish("model.yielded", new { on = heavy != null, why = heavy }); }
@@ -250,5 +310,9 @@ public sealed class Host : IDisposable
         foreach (var old in new DirectoryInfo(dir).GetFiles("zangetsu-*.db").OrderByDescending(x => x.Name).Skip(7)) old.Delete(); k.Events.Prune(TimeSpan.FromDays(14), TimeSpan.FromDays(90)); return Task.CompletedTask;
     }
 
-    public void Dispose() { _stop.Cancel(); _keys?.Dispose(); (k.Voice as IDisposable)?.Dispose(); k.Dispose(); }
+    public void Dispose() { _stop.Cancel(); _keys?.Dispose();
+#if !WINDOWS
+        _pointer?.Dispose();
+#endif
+        (k.Voice as IDisposable)?.Dispose(); k.Dispose(); }
 }

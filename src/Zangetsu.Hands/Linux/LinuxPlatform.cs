@@ -293,7 +293,86 @@ public static class Ocr
         return new { session = PlatformInfo.Session, canTrackWindows, canCaptureBackground, screenshotTool = shotTool, hasTesseract = hasOcr, note };
     }
 
-    public static Task<List<Word>> Read(nint window) => Task.FromResult<List<Word>>([]);
+    /// <summary>Parses tesseract TSV output into word bounding boxes, filtering low-confidence noise.</summary>
+    public static List<Word> ParseTsv(string tsv, int offsetX = 0, int offsetY = 0, double minConf = 35)
+    {
+        var list = new List<Word>();
+        if (string.IsNullOrWhiteSpace(tsv)) return list;
+        var lineMap = new Dictionary<(int Block, int Par, int Line), int>();
+        var nextLine = 0;
+        foreach (var raw in tsv.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var cols = raw.Split('\t');
+            if (cols.Length < 12 || cols[0] != "5") continue;
+            if (!int.TryParse(cols[2], out var b) || !int.TryParse(cols[3], out var p) || !int.TryParse(cols[4], out var ln)) continue;
+            if (!int.TryParse(cols[6], out var x) || !int.TryParse(cols[7], out var y) || !int.TryParse(cols[8], out var w) || !int.TryParse(cols[9], out var h)) continue;
+            if (!double.TryParse(cols[10], NumberStyles.Float, CultureInfo.InvariantCulture, out var conf) || conf < minConf) continue;
+            var text = cols[11].Trim();
+            if (text.Length == 0 || w <= 0 || h <= 0) continue;
+            var key = (b, p, ln);
+            if (!lineMap.TryGetValue(key, out var lineIdx)) lineMap[key] = lineIdx = nextLine++;
+            list.Add(new(text, x + offsetX, y + offsetY, w, h, lineIdx));
+        }
+        return list;
+    }
+
+    public static List<Target> ToTargets(List<Word> words, nint window)
+    {
+        var targets = new List<Target>();
+        foreach (var group in words.GroupBy(w => w.Line))
+        {
+            var ordered = group.OrderBy(w => w.X).ToList();
+            if (ordered.Count == 0) continue;
+            var text = string.Join(' ', ordered.Select(w => w.Text));
+            int x1 = ordered.Min(w => w.X), y1 = ordered.Min(w => w.Y);
+            int x2 = ordered.Max(w => w.X + w.W), y2 = ordered.Max(w => w.Y + w.H);
+            targets.Add(new(text, "text", x1, y1, x2 - x1, y2 - y1, 1, "ocr") { Window = window });
+            if (ordered.Count > 1)
+                foreach (var w in ordered.Where(w => w.Text.Length >= 2))
+                    targets.Add(new(w.Text, "word", w.X, w.Y, w.W, w.H, .9, "ocr") { Window = window });
+        }
+        return targets;
+    }
+
+    static (int X, int Y) WindowOrigin(nint window)
+    {
+        if (window == 0 || !PlatformInfo.IsX11 || !PlatformInfo.HasTool("xdotool")) return (0, 0);
+        var (code, outText, _) = PlatformInfo.Run("xdotool", ["getwindowgeometry", "--shell", window.ToString()], 3000);
+        if (code != 0) return (0, 0);
+        int x = 0, y = 0;
+        foreach (var line in outText.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (line.StartsWith("X=")) int.TryParse(line[2..], out x);
+            else if (line.StartsWith("Y=")) int.TryParse(line[2..], out y);
+        }
+        return (x, y);
+    }
+
+    public static async Task<List<Word>> Read(nint window)
+    {
+        if (!PlatformInfo.IsX11 || !PlatformInfo.HasTool("tesseract")) return [];
+        var tmp = Path.Combine(Path.GetTempPath(), $"zangetsu-ocr-{Guid.NewGuid():n}.png");
+        try
+        {
+            var (ox, oy) = (0, 0);
+            var captured = false;
+            if (window != 0 && PlatformInfo.HasTool("import"))
+            {
+                captured = PlatformInfo.Run("import", ["-window", window.ToString(), tmp], 8000).Code == 0;
+                if (captured) (ox, oy) = WindowOrigin(window);
+            }
+            if (!captured)
+            {
+                await Save(tmp);
+                captured = File.Exists(tmp);
+            }
+            if (!captured) return [];
+            var (code, tsv, _) = PlatformInfo.Run("tesseract", [tmp, "stdout", "--psm", "6", "tsv"], 12000);
+            return code == 0 ? ParseTsv(tsv, ox, oy) : [];
+        }
+        catch (Exception) { return []; }
+        finally { try { if (File.Exists(tmp)) File.Delete(tmp); } catch (IOException) { } }
+    }
     public static Task<string> FirstPage(string path, CancellationToken c = default)
     {
         if (Path.GetExtension(path).Equals(".pdf", StringComparison.OrdinalIgnoreCase) && PlatformInfo.HasTool("pdftotext"))
@@ -543,11 +622,69 @@ public sealed class HandsService(IPointer? pointer = null)
         return code == 0 ? new(true, said, true) : new(false, "systemctl refused: " + err);
     }
 
-    public Task<(Target? Best, List<Target> Others)> Find(string label, nint window = 0, bool fields = false, bool ocr = true, CancellationToken c = default) => Task.FromResult<(Target?, List<Target>)>((null, []));
+    List<Target> _numbered = [];
+
+    public static Outcome MoveTo(int x, int y)
+    {
+        if (!InputArmed) return NoInput;
+        if (!PlatformInfo.IsX11 || !PlatformInfo.HasTool("xdotool")) return WaylandMsg;
+        var r = PlatformInfo.Run("xdotool", ["mousemove", "--sync", x.ToString(), y.ToString()]);
+        return r.Code == 0 ? new(true, $"Moved pointer to ({x}, {y}).", true) : new(false, r.Err);
+    }
+
+    public static Outcome ClickAt(int x, int y, int button = 1)
+    {
+        if (!InputArmed) return NoInput;
+        if (!PlatformInfo.IsX11 || !PlatformInfo.HasTool("xdotool")) return WaylandMsg;
+        var r = PlatformInfo.Run("xdotool", ["mousemove", "--sync", x.ToString(), y.ToString(), "click", button.ToString()]);
+        return r.Code == 0 ? new(true, $"Clicked at ({x}, {y}).", true) : new(false, r.Err);
+    }
+
+    public async Task<(Target? Best, List<Target> Others)> Find(string label, nint window = 0, bool fields = false, bool ocr = true, CancellationToken c = default)
+    {
+        if (!ocr || !PlatformInfo.IsX11) return (null, []);
+        var words = await Ocr.Read(window);
+        if (words.Count == 0) return (null, []);
+        var targets = Ocr.ToTargets(words, window);
+        return Choose(label, targets);
+    }
+
     public static List<string> Labels(nint h, int limit = 80) => [];
-    public Task<Outcome> Press(string label, nint window = 0, CancellationToken c = default) => Task.FromResult(!InputArmed ? NoInput : PlatformInfo.IsX11 ? new Outcome(false, "Accessibility click (AT-SPI2) is not wired yet on Linux.") : WaylandMsg);
-    public Task<Outcome> Press(Target t, CancellationToken c = default) => Press(t.Name, t.Window, c);
-    public Task<Outcome> Show(string label, string? caption = null, string kind = "ring", nint window = 0, CancellationToken c = default) { _pointer?.Clear(); return Task.FromResult(new Outcome(false, $"Target highlighting isn't available yet on {PlatformInfo.Session}.")); }
+
+    public async Task<Outcome> Press(string label, nint window = 0, CancellationToken c = default)
+    {
+        if (!InputArmed) return NoInput;
+        if (!PlatformInfo.IsX11 || !PlatformInfo.HasTool("xdotool")) return WaylandMsg;
+        var (best, others) = await Find(label, window, false, true, c);
+        if (best != null) return await Press(best, c);
+        return others.Count > 1
+            ? new(false, $"Several matches fit “{label}”: " + string.Join(" | ", others.Take(4).Select(o => o.Name)))
+            : new(false, $"Could not locate “{label}” on screen via OCR (ensure scrot/import and tesseract-ocr are installed).");
+    }
+
+    public async Task<Outcome> Press(Target t, CancellationToken c = default)
+    {
+        if (!InputArmed) return NoInput;
+        if (!PlatformInfo.IsX11 || !PlatformInfo.HasTool("xdotool")) return WaylandMsg;
+        var ms = _pointer?.Move(t.Cx, t.Cy) ?? 0;
+        _pointer?.Mark("ring", t, t.Name);
+        if (ms > 0) try { await Task.Delay(Math.Min(ms, 450), c); } catch (OperationCanceledException) { _pointer?.Clear(); throw; }
+        _pointer?.Press();
+        var res = ClickAt(t.Cx, t.Cy, 1);
+        _ = Task.Delay(650).ContinueWith(_ => _pointer?.Clear());
+        return res.Ok ? new(true, $"Clicked “{t.Name}”.", true, new { t.Cx, t.Cy }) : res;
+    }
+
+    public async Task<Outcome> Show(string label, string? caption = null, string kind = "ring", nint window = 0, CancellationToken c = default)
+    {
+        if (!PlatformInfo.IsX11) { _pointer?.Clear(); return new(false, $"Target highlighting requires X11 (current session: {PlatformInfo.Session})."); }
+        var (best, _) = await Find(label, window, false, true, c);
+        if (best == null) { _pointer?.Clear(); return new(false, $"Could not locate “{label}” on screen."); }
+        _pointer?.Move(best.Cx, best.Cy);
+        _pointer?.Mark(kind, best, caption ?? best.Name);
+        return new(true, $"Highlighted “{best.Name}”.", true, new { best.Cx, best.Cy });
+    }
+
     public Task<Outcome> Type(string text, string? field = null, nint window = 0, CancellationToken c = default)
     {
         if (!InputArmed) return Task.FromResult(NoInput);
@@ -559,6 +696,7 @@ public sealed class HandsService(IPointer? pointer = null)
         var r = PlatformInfo.Run("xdotool", ["type", "--clearmodifiers", "--", text]);
         return Task.FromResult(r.Code == 0 ? new Outcome(true, "Typed.", false) : new Outcome(false, r.Err));
     }
+
     public Task<Outcome> Keys(string combo, nint window = 0, CancellationToken c = default)
     {
         if (!InputArmed) return Task.FromResult(NoInput);
@@ -566,10 +704,21 @@ public sealed class HandsService(IPointer? pointer = null)
         var r = PlatformInfo.Run("xdotool", ["key", "--clearmodifiers", combo]);
         return Task.FromResult(r.Code == 0 ? new Outcome(true, $"Sent {combo}.", false) : new Outcome(false, r.Err));
     }
-    public Task<Sight> Look(nint h, CancellationToken c = default, bool show = false, bool raise = false) => Task.FromResult(new Sight(h, Desk.Of(h).Title, [], DateTime.UtcNow, 0));
+
+    public async Task<Sight> Look(nint h, CancellationToken c = default, bool show = false, bool raise = false)
+    {
+        var sw = Stopwatch.StartNew();
+        var title = Desk.Of(h).Title;
+        var words = PlatformInfo.IsX11 ? await Ocr.Read(h) : [];
+        var things = Ocr.ToTargets(words, h).Where(t => t.Kind == "text").Take(60).ToList();
+        _numbered = things;
+        return new Sight(h, title, things, DateTime.UtcNow, sw.ElapsedMilliseconds) { Texts = things, All = things };
+    }
+
     public static async Task<List<T>?> Within<T>(Func<List<T>> ask, int ms, CancellationToken c) { try { return await Task.Run(ask, c).WaitAsync(TimeSpan.FromMilliseconds(ms), c); } catch (TimeoutException) { return null; } }
-    public Target? Numbered(int n) => null;
-    public Task<List<string>> Text(nint h) => Task.FromResult<List<string>>([]);
+    public Target? Numbered(int n) => n >= 1 && n <= _numbered.Count ? _numbered[n - 1] : null;
+    public async Task<List<string>> Text(nint h) => (await Ocr.Read(h)).GroupBy(w => w.Line).Select(g => string.Join(' ', g.OrderBy(w => w.X).Select(w => w.Text))).ToList();
+
     /// <summary>Finds what the owner described. Two equally good answers come back as a question, never as a guess.</summary>
     public static (Target? Best, List<Target> Others) Choose(string said, IEnumerable<Target> things, double least = .68)
     {
@@ -580,16 +729,32 @@ public sealed class HandsService(IPointer? pointer = null)
         var ties = l.Where(t => l[0].Score - t.Score < .03).ToList();
         return ties.Count > 1 ? (null, ties) : (l[0], [.. l.Skip(1).Take(4)]);
     }
-    public Task<(Target? Best, List<Target> Others, int Screens)> Hunt(string said, nint h, int screens, CancellationToken c = default) => Task.FromResult<(Target?, List<Target>, int)>((null, [], 0));
+
+    public async Task<(Target? Best, List<Target> Others, int Screens)> Hunt(string said, nint h, int screens, CancellationToken c = default)
+    {
+        if (!PlatformInfo.IsX11) return (null, [], 0);
+        for (var i = 0; i < Math.Max(1, Math.Min(screens, 5)); i++)
+        {
+            var (best, others) = await Find(said, h, false, true, c);
+            if (best != null || others.Count > 1) return (best, others, i + 1);
+            if (!InputArmed) break;
+            await Scroll(true, 0.75, h, c);
+            await Task.Delay(260, c);
+        }
+        return (null, [], Math.Max(1, Math.Min(screens, 5)));
+    }
+
     public Task<Outcome> Scroll(bool down, double pages, nint window, CancellationToken c = default)
     {
         if (!InputArmed) return Task.FromResult(NoInput);
         if (!PlatformInfo.IsX11 || !PlatformInfo.HasTool("xdotool")) return Task.FromResult(WaylandMsg);
         var btn = down ? "5" : "4";
         var count = Math.Max(1, (int)Math.Round(pages * 4));
+        _pointer?.Scroll(0, 0, down);
         var r = PlatformInfo.Run("xdotool", ["click", "--repeat", count.ToString(), btn]);
         return Task.FromResult(r.Code == 0 ? new Outcome(true, down ? "Scrolled down." : "Scrolled up.", false) : new Outcome(false, r.Err));
     }
+
     public Task<Outcome> ScrollEnd(bool down, nint window, CancellationToken c = default) => Keys(down ? "End" : "Home", window, c);
-    public Task<Outcome> PressBest(string words, nint window, CancellationToken c) => Task.FromResult(WaylandMsg);
+    public Task<Outcome> PressBest(string words, nint window, CancellationToken c) => Press(words, window, c);
 }
