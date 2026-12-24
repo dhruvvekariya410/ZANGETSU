@@ -826,11 +826,23 @@ public sealed class HandsService(IPointer? pointer = null)
 
     public async Task<(Target? Best, List<Target> Others)> Find(string label, nint window = 0, bool fields = false, bool ocr = true, CancellationToken c = default)
     {
-        if (!ocr || !PlatformInfo.IsX11) return (null, []);
+        if (!PlatformInfo.IsX11) return (null, []);
+        var appName = window != 0 ? Desk.Of(window).App : "";
+        var a11y = await LinuxVision.A11yTreeAsync(appName, 100, c);
+        if (a11y.Count > 0)
+        {
+            var targets = a11y
+                .Where(e => !e.IsPassword && (!fields || e.Kind is "text" or "entry" or "combo_box"))
+                .Select(e => new Target(e.Name, e.Kind, e.X, e.Y, e.W, e.H, 1.0, "atspi") { Window = window })
+                .ToList();
+            var (best, others) = Choose(label, targets, .65);
+            if (best != null || others.Count > 1) return (best, others);
+        }
+        if (!ocr) return (null, []);
         var words = await Ocr.Read(window);
         if (words.Count == 0) return (null, []);
-        var targets = Ocr.ToTargets(words, window);
-        return Choose(label, targets);
+        var ocrTargets = Ocr.ToTargets(words, window);
+        return Choose(label, ocrTargets);
     }
 
     public static List<string> Labels(nint h, int limit = 80) => [];

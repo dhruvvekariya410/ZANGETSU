@@ -221,9 +221,41 @@ public sealed class Conversation : IVoice, IDisposable
             }
             if (State is Talk.Off or Talk.Waiting) { var idle = TimeSpan.FromMinutes(k.Settings.Number("voice.release", 6)); _asr.Trim(idle); _local.Trim(idle); }
             if (_live is { Leaving: true } g && State is Talk.Listening && _ears?.Hearing != true) { g.Close(); _ = Task.Run(Live); }
+#if !WINDOWS
+            _ = MaybeShareLiveFrame();
+#endif
         }
         catch (Exception e) { Log.Error("voice tick", e); }
     }
+
+#if !WINDOWS
+    DateTime _lastLiveFrameAt;
+    string _lastLiveFrameSha = "";
+    bool _liveShareShown;
+    async Task MaybeShareLiveFrame()
+    {
+        var enabled = k.Settings.Flag("screen.liveShare", false) && _live is { Open: true };
+        if (!enabled)
+        {
+            if (_liveShareShown) { _liveShareShown = false; k.Pipe.Broadcast("live.share", new { on = false }); }
+            return;
+        }
+        if ((DateTime.UtcNow - _lastLiveFrameAt).TotalMilliseconds < 1000) return;
+        _lastLiveFrameAt = DateTime.UtcNow;
+        var cap = await Zangetsu.Hands.LinuxVision.CaptureAsync(1280, 65, true);
+        if (cap.Protected || !cap.Ok || cap.JpegBase64.Length == 0)
+        {
+            if (_liveShareShown) { _liveShareShown = false; k.Pipe.Broadcast("live.share", new { on = false, reason = cap.Protected ? "password-manager" : cap.Error }); }
+            return;
+        }
+        if (!_liveShareShown) { _liveShareShown = true; k.Pipe.Broadcast("live.share", new { on = true }); }
+        if (cap.Sha1 != _lastLiveFrameSha && _live is { Open: true } live)
+        {
+            _lastLiveFrameSha = cap.Sha1;
+            await live.Frame(cap.JpegBytesRaw());
+        }
+    }
+#endif
 
     /// <summary>Whether a name of mine, or a near spelling of one, is among the first words.</summary>
     public static bool Called(string heard) => Regex.IsMatch(string.Join(' ', heard.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(4)), @"ZANGETSU|ज़?ा?नगेटसू|ज़?ांगेट्सु|जंगेट्सु|ZANGETSU|इताची|(?<!\w)j[aeu]\w*[rvw]\w*s(?!\w)|ज[ाे][\w\p{M}]*[वब][\w\p{M}]*स", RegexOptions.IgnoreCase);
@@ -296,7 +328,32 @@ public sealed class Conversation : IVoice, IDisposable
             {
                 var l = new LiveSession(k.Secrets, k.Settings, k.Usage, model, _thread, _endpoint); _run = new(); string? ask = null; var tools = Tools.For(k, k.Assistant, "spoken request", "en", _run, (id, s) => ask = id, s => k.Show(s));
                 tools.Insert(0, new("zangetsu", "Runs one of ZANGETSU's own abilities from a plain sentence: today's plan, next video, what is blocking, sponsors, payments, capacity, finding recordings, pausing media, opening things, pointing at buttons, undo, quiet mode. Pass the owner's sentence unchanged.", new { type = "object", properties = new { sentence = new { type = "string" } }, required = new[] { "sentence" } }, async (a, c) => Relay(a.Str("sentence") ?? "") ? (await k.Assistant.Ask(a.Str("sentence")!, "voice", false, c)).Text is { Length: > 0 } x ? x : "Done." : Own(a.Str("sentence") ?? "") is { } mine ? (await k.Assistant.Ask(mine, "voice", false, c)).Text is { Length: > 0 } y ? y : "Done." : "Use the other tools for that."));
-                var byName = tools.ToDictionary(t => t.Name); l.Run = async (n, a, c) => { _calling = true; if (_eye) return "ZANGETSU has already done this itself. Say nothing."; if (!byName.TryGetValue(n, out var t)) return "There is no such tool."; if (Tools.Acts(n) || n == "zangetsu") for (int i = 0; i < 12 && _heard.Length == 0 && _asked && _run.Recent.Length < 4; i++) await Task.Delay(100, c); Agreed(); if (_yes is { } done && Tools.Acts(n)) return $"The owner said yes and ZANGETSU has already carried it out, so do not do it again: {(await done).Text} Tell them briefly."; k.Core("open", Tools.Doing(n)); try { return await t.Run(a, c); } finally { k.Core("close"); } };
+                var byName = tools.ToDictionary(t => t.Name); l.Run = async (n, a, c) =>
+                {
+                    _calling = true;
+                    if (_eye) return "ZANGETSU has already done this itself. Say nothing.";
+                    if (!byName.TryGetValue(n, out var t)) return "There is no such tool.";
+                    if (Tools.Acts(n) || n == "zangetsu") for (int i = 0; i < 12 && _heard.Length == 0 && _asked && _run.Recent.Length < 4; i++) await Task.Delay(100, c);
+                    Agreed();
+                    if (_yes is { } done && Tools.Acts(n)) return $"The owner said yes and ZANGETSU has already carried it out, so do not do it again: {(await done).Text} Tell them briefly.";
+                    k.Core("open", Tools.Doing(n));
+                    try
+                    {
+                        var res = await t.Run(a, c);
+                        var imgs = _run.TakeImages();
+                        foreach (var img in imgs)
+                        {
+                            var idx = img.DataUrl.IndexOf("base64,", StringComparison.Ordinal);
+                            if (idx >= 0)
+                            {
+                                var raw = Convert.FromBase64String(img.DataUrl[(idx + 7)..]);
+                                await l.Frame(raw);
+                            }
+                        }
+                        return res;
+                    }
+                    finally { k.Core("close"); }
+                };
                 l.Audio += s => { Settle(); if (_eye) return; if (_replying == false) { _replying = true; if (_heardAt != default) Took("first-sound", (DateTime.UtcNow - _heardAt).TotalMilliseconds); Set(Talk.Speaking); Reached(_out.Queued); } _out.Play(s); };
                 l.Interrupted += () => { Pause(); _out.Cut(); _replying = false; if (_said.Length > 0) k.Pipe.Broadcast("caption", new { who = "zangetsu", text = _said, turn = _zangetsuTurn, final = true, more = false }); _said = ""; Interlocked.Increment(ref _zangetsuTurn); Set(Talk.Listening); };
                 l.Heard += t =>

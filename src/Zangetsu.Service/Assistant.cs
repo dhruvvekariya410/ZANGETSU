@@ -415,7 +415,7 @@ public sealed partial class Assistant(Kernel k)
         Task<Thought> Think(bool must = false) => k.Cortex.Think(Persona(lang, deep), talk, must ? [.. tools, None] : tools, deep, run.Private, n =>
         {
             var d = Tools.Doing(n); if (!opened) { opened = true; k.Core("open", d); } else k.Core("step", d); if (did.Count == 0 || did[^1] != d) did.Add(d); if (did.Count > 1) k.Steps(head, did, did.Count - 1);
-        }, c, taints: Tools.Outside, must: must);
+        }, c, taints: Tools.Outside, must: must, takeImages: run.TakeImages);
         var thought = await Think();
         // "I'll remind you at 6:34" with no reminder behind it is worse than no answer. Nothing was done, so asking once more can't do anything twice.
         if (ask == null && run.Verified + run.Failed == 0 && Claims(thought.Text) && !Regex.IsMatch(text, @"^\s*(did|have|has|had|what|when|which|why|kya|क्या)\b", RegexOptions.IgnoreCase))
@@ -438,6 +438,10 @@ public sealed class Run
     /// <summary>What the owner themself typed or said for this request. Only code reads it, to see whether a press was really asked for.</summary>
     public string Words = "";
     readonly Lock _gate = new(); readonly List<(DateTime At, string Text)> _past = [];
+    readonly List<(string DataUrl, string Caption)> _images = [];
+    public void AddImage(string dataUrl, string caption) { lock (_gate) _images.Add((dataUrl, caption)); }
+    public List<(string DataUrl, string Caption)> TakeImages() { lock (_gate) { var copy = _images.ToList(); _images.Clear(); return copy; } }
+    public double CaptureMs { get; set; }
     /// <summary>The turn is over, but its words still count for a moment: a tool often starts just after it, and "yes, do it" belongs to the sentence before.</summary>
     public void Turn() { lock (_gate) { if (Words.Length > 0) _past.Add((DateTime.UtcNow, Words)); Words = ""; _past.RemoveAll(p => DateTime.UtcNow - p.At > TimeSpan.FromSeconds(45)); } }
     /// <summary>What the owner said now and in the last three quarters of a minute.</summary>

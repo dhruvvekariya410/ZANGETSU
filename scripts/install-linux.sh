@@ -117,7 +117,7 @@ EOF
   echo "Enabled ZANGETSU Core autostart."
 fi
 
-chmod +x "$ROOT/run.sh" "$ROOT/ui.sh" "$ROOT/scripts/install-linux.sh" "$ROOT/scripts/zangetsu-key.sh" "$ROOT/scripts/zangetsu-app.py" "$ROOT/scripts/zangetsu-shortcuts.py" "$ROOT/scripts/zangetsu-hotkeys.py" "$ROOT/scripts/zangetsu-killswitch.py" 2>/dev/null || true
+chmod +x "$ROOT/run.sh" "$ROOT/ui.sh" "$ROOT/scripts/install-linux.sh" "$ROOT/scripts/zangetsu-key.sh" "$ROOT/scripts/zangetsu-app.py" "$ROOT/scripts/zangetsu-shortcuts.py" "$ROOT/scripts/zangetsu-hotkeys.py" "$ROOT/scripts/zangetsu-killswitch.py" "$ROOT/scripts/zangetsu-vision.py" 2>/dev/null || true
 
 # Install convenient ~/.local/bin/zangetsu command
 mkdir -p "$HOME/.local/bin"

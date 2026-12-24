@@ -93,3 +93,22 @@ public static partial class Onscreen
         ['प'] = 'p', ['फ'] = 'f', ['ब'] = 'b', ['भ'] = 'b', ['म'] = 'm', ['र'] = 'r', ['ल'] = 'l', ['व'] = 'v', ['श'] = 's', ['ष'] = 's', ['स'] = 's', ['ह'] = 'h', ['ं'] = 'n', ['ँ'] = 'n',
     };
 }
+
+/// <summary>Converts normalized [y, x] coordinates (0-1000) from vision snapshots back to real desktop pixels, preserving window offset and scale.</summary>
+public static class VisionCoords
+{
+    public readonly record struct CaptureBox(int OffsetX, int OffsetY, int CaptureW, int CaptureH, int ImageW, int ImageH);
+
+    public static (int X, int Y) ToPixels(double yNorm, double xNorm, CaptureBox box)
+    {
+        var nx = Math.Clamp(xNorm, 0, 1000) / 1000.0;
+        var ny = Math.Clamp(yNorm, 0, 1000) / 1000.0;
+        var imgX = nx * Math.Max(1, box.ImageW);
+        var imgY = ny * Math.Max(1, box.ImageH);
+        var scaleX = Math.Max(1, box.CaptureW) / (double)Math.Max(1, box.ImageW);
+        var scaleY = Math.Max(1, box.CaptureH) / (double)Math.Max(1, box.ImageH);
+        var px = box.OffsetX + (int)Math.Round(imgX * scaleX);
+        var py = box.OffsetY + (int)Math.Round(imgY * scaleY);
+        return (px, py);
+    }
+}

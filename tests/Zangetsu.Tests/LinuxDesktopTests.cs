@@ -140,5 +140,22 @@ public sealed class LinuxDesktopTests
             HandsService.PasswordFieldCheck = prevPw;
         }
     }
+
+    [Fact]
+    public void Vision_coordinates_scale_from_normalized_0_1000_with_window_offset()
+    {
+        var box = new Zangetsu.Core.Mind.VisionCoords.CaptureBox(OffsetX: 100, OffsetY: 50, CaptureW: 1920, CaptureH: 1080, ImageW: 1280, ImageH: 720);
+        var (cx, cy) = Zangetsu.Core.Mind.VisionCoords.ToPixels(yNorm: 500, xNorm: 500, box);
+        Assert.Equal(1060, cx);
+        Assert.Equal(590, cy);
+
+        var (lx, ly) = Zangetsu.Core.Mind.VisionCoords.ToPixels(yNorm: 0, xNorm: 0, box);
+        Assert.Equal(100, lx);
+        Assert.Equal(50, ly);
+
+        var (rx, ry) = Zangetsu.Core.Mind.VisionCoords.ToPixels(yNorm: 1000, xNorm: 1000, box);
+        Assert.Equal(2020, rx);
+        Assert.Equal(1130, ry);
+    }
 }
 #endif

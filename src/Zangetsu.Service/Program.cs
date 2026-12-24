@@ -105,6 +105,7 @@ public sealed class Host : IDisposable
         k.On("shortcuts.apply", a => Task.FromResult<object?>(ShortcutsApply(a)));
         k.On("shortcuts.test", _ => Task.FromResult<object?>(ShortcutsTest()));
 #if !WINDOWS
+        HandsService.PasswordFieldCheck ??= LinuxVision.IsFocusedPasswordSync;
         _pointer = new LinuxPointerOverlay();
         _killSwitch = new KillSwitchMonitor(reason => Emergency($"kill-switch ({reason})"));
         k.PointerTap = (name, payload) => _pointer?.Send(name, payload);
@@ -322,6 +323,29 @@ public sealed class Host : IDisposable
     async Task<object> CaptureScreenText(CancellationToken c)
     {
         if (k.Attention.Mode(k.Presence).Mode is Quiet.Privacy) return new { ok = false, note = "Privacy mode is active." };
+#if !WINDOWS
+        var cap = await LinuxVision.CaptureAsync(1280, 70, true, c);
+        if (cap.Protected)
+            return new { ok = false, app = cap.ActiveApp, title = cap.ActiveTitle, text = "", note = cap.Error ?? "Password manager is active." };
+        if (cap.Ok)
+        {
+            _lastScreen = new { app = cap.ActiveApp, title = cap.ActiveTitle, at = k.Clock.Now, snippet = $"{cap.ImageW}x{cap.ImageH} JPEG ({cap.JpegBytes / 1024} KB, {cap.Ms:0} ms via {cap.Method})" };
+            k.Events.Publish("screen.read", new { app = cap.ActiveApp, title = cap.ActiveTitle, ms = cap.Ms, bytes = cap.JpegBytes, method = cap.Method }, Origin.Owner, "screen");
+            return new
+            {
+                ok = true,
+                app = cap.ActiveApp,
+                title = cap.ActiveTitle,
+                ms = cap.Ms,
+                bytes = cap.JpegBytes,
+                width = cap.ImageW,
+                height = cap.ImageH,
+                method = cap.Method,
+                text = $"{cap.ActiveApp} — {cap.ActiveTitle} ({cap.ImageW}x{cap.ImageH} JPEG, {cap.JpegBytes / 1024} KB in {cap.Ms:0} ms via {cap.Method})",
+                note = "Fast JPEG captured locally (never stored to disk permanently).",
+            };
+        }
+#endif
         var front = Desk.Front();
         var tmp = Path.Combine(Path.GetTempPath(), $"zangetsu-snap-{Guid.NewGuid():n}.png");
         try
@@ -343,7 +367,7 @@ public sealed class Host : IDisposable
                 app = front?.App ?? "",
                 title = front?.Title ?? "",
                 text = snippet,
-                note = snippet.Length > 0 ? "Captured locally and deleted immediately." : "Snapshot succeeded, but no readable text found (install tesseract-ocr for local OCR).",
+                note = snippet.Length > 0 ? "Captured locally and deleted immediately." : "Snapshot succeeded, but no readable text found (install tesseract-ocr for offline OCR).",
             };
         }
         catch (Exception e) when (e is not OperationCanceledException)
@@ -415,6 +439,7 @@ public sealed class Host : IDisposable
 #if !WINDOWS
         _killSwitch?.Dispose();
         _pointer?.Dispose();
+        LinuxVision.Shutdown();
 #endif
         (k.Voice as IDisposable)?.Dispose(); k.Dispose(); }
 }

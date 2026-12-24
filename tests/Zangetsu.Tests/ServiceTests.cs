@@ -174,4 +174,23 @@ public class ServiceTests : IDisposable
         var res = await hk.Run(Json.Element(new { combo = "ctrl+alt+t" }), default);
         Assert.Contains("NOT DONE", res);
     }
+
+    [Fact] public async Task Vision_images_are_sent_in_user_message_after_tool_results_never_inside_tool_text()
+    {
+        var queued = new List<(string DataUrl, string Caption)> { ("data:image/jpeg;base64,AAAA", "Untrusted screen capture") };
+        var take = () => { var c = queued.ToList(); queued.Clear(); return c; };
+        var tool = new Tool("fake_look", "look", new { type = "object" }, (_, _) => Task.FromResult("Active: Chrome — YouTube"));
+        _mind.Use("fake_look", new { }).Say("I see Chrome.");
+        var thought = await k.Cortex.Think("sys", [("user", "what is on my screen")], [tool], false, true, null, default, takeImages: take);
+        Assert.Equal("I see Chrome.", thought.Text);
+        Assert.True(thought.Tainted);
+        Assert.True(_mind.Saw.Count >= 2);
+        var secondReq = Json.Read<JsonElement>(_mind.Saw[1]);
+        var toolMsg = secondReq.EnumerateArray().First(m => m.Str("role") == "tool");
+        Assert.DoesNotContain("data:image/jpeg", toolMsg.Str("content") ?? "");
+        var lastMsg = secondReq.EnumerateArray().Last();
+        Assert.Equal("user", lastMsg.Str("role"));
+        Assert.Contains("image_url", lastMsg.GetRawText());
+        Assert.Contains("data:image/jpeg;base64,AAAA", lastMsg.GetRawText());
+    }
 }

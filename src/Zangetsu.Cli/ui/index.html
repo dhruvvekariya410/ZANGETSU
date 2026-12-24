@@ -429,6 +429,7 @@
           <button id="btn-brief">Briefing</button>
           <button id="btn-listen" class="primary">Listen</button>
           <button id="btn-mute">Mute</button>
+          <span class="badge warn" id="live-share-pill" style="display:none;" title="Continuous live screen frames (<=1 fps) are being shared with Gemini Live">LIVE SCREEN</span>
           <button id="btn-mode" class="mode-toggle" title="Toggle SHIKAI (standby/halted) ↔ BANKAI (full active mode) — Super+Alt+C">
             <span class="pill-dot"></span>
             <span id="mode-label">SHIKAI</span>
@@ -704,8 +705,9 @@
             <span class="badge" id="screen-session-badge">checking…</span>
           </div>
           <div class="muted" id="screen-note" style="font-size:12px;">Checking OS display capabilities…</div>
-          <div class="row">
+          <div class="row" style="flex-wrap:wrap;gap:12px;">
             <label class="sw"><input type="checkbox" id="chk-screen-watch" /> Background Screen Watch (active window title)</label>
+            <label class="sw"><input type="checkbox" id="chk-live-share" /> Continuous Live Screen Share (&le;1 fps on change, off by default)</label>
           </div>
           <div class="row">
             <button id="btn-snap-screen" class="primary">Snap &amp; Read Screen Locally</button>
@@ -1892,6 +1894,7 @@
         $("chk-sheets-sp").checked = settings["sheets.sponsorships"] === "true";
         $("chk-mcp").checked = settings["mcp"] === "true";
         $("chk-screen-watch").checked = settings["screen.watch"] === "true";
+        if ($("chk-live-share")) $("chk-live-share").checked = settings["screen.liveShare"] === "true";
         $("mcp-badge").textContent = settings["mcp"] === "true" ? "enabled" : "off";
         $("mcp-badge").className = "badge " + (settings["mcp"] === "true" ? "ok" : "");
         $("inp-phone-url").value = settings["phone.url"] || "";
@@ -2076,6 +2079,13 @@
       try { await api("settings.set", { key: "screen.watch", value: e.target.checked ? "true" : "false" }); toast(e.target.checked ? "Background Screen Watch enabled." : "Background Screen Watch paused."); loadScreenInfo(); }
       catch (err) { toast(err.message, true); }
     });
+    $("chk-live-share")?.addEventListener("change", async e => {
+      try {
+        await api("settings.set", { key: "screen.liveShare", value: e.target.checked ? "true" : "false" });
+        toast(e.target.checked ? "Live Screen Share armed (<=1 fps on change, paused for passwords)." : "Live Screen Share turned off.");
+        if (!e.target.checked && $("live-share-pill")) $("live-share-pill").style.display = "none";
+      } catch (err) { toast(err.message, true); }
+    });
     $("btn-snap-screen").addEventListener("click", async () => {
       $("screen-ocr-out").textContent = "Capturing locally & reading text…";
       try {
@@ -2251,6 +2261,13 @@
       es.addEventListener("core", e => { try { const d = JSON.parse(e.data); uiState.deep = d.state === "open"; setMood(uiState.deep ? "thinking" : "idle"); } catch {} });
       es.addEventListener("task", e => { try { renderTaskSteps(JSON.parse(e.data)); } catch {} });
       es.addEventListener("clear", () => { uiState.deep = false; setMood("idle"); });
+      es.addEventListener("live.share", e => {
+        try {
+          const d = JSON.parse(e.data);
+          const pill = $("live-share-pill");
+          if (pill) pill.style.display = d.on ? "inline-flex" : "none";
+        } catch {}
+      });
       es.addEventListener("guide.at", e => { try { const d = JSON.parse(e.data); uiState.guideTab = d.tab ?? uiState.guideTab; uiState.guideCard = d.card ?? -1; uiState.pointerActive = uiState.guideCard >= 0; if (uiState.scene) renderScene(uiState.scene, true); } catch {} });
       es.addEventListener("guide.rest", () => { uiState.pointerActive = false; if (uiState.scene) renderScene(uiState.scene, true); });
       es.addEventListener("scene", e => {
