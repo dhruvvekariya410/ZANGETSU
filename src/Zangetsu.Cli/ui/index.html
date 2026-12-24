@@ -264,21 +264,23 @@
     /* Sword Stage */
     .sword-stage {
       position: relative; width: 100%;
-      background: radial-gradient(ellipse at 50% 58%, rgba(128,219,237,.05), rgba(8,10,13,.82) 72%);
+      background:
+        radial-gradient(ellipse at 54% 52%, rgba(128,219,237,.13), rgba(20,30,40,.42) 48%, rgba(7,9,13,.88) 78%);
       border: 1px solid var(--border); border-radius: 10px;
       overflow: hidden; display: flex; flex-direction: column; align-items: center;
       padding: 6px 8px 8px;
       transition: border-color 0.45s var(--ease), background 0.45s var(--ease);
     }
     body.bankai .sword-stage {
-      border-color: rgba(239,68,68,.35);
-      background: radial-gradient(ellipse at 50% 58%, rgba(220,38,38,.12), rgba(5,5,7,.92) 74%);
+      border-color: rgba(239,68,68,.38);
+      background:
+        radial-gradient(ellipse at 56% 52%, rgba(220,38,38,.20), rgba(55,14,18,.34) 48%, rgba(5,5,7,.92) 78%);
     }
     .sword-canvas-wrap {
-      width: 100%; height: 196px; position: relative;
+      width: 100%; height: 224px; position: relative;
       transition: height 0.45s var(--ease);
     }
-    .workspace.split .sword-canvas-wrap { height: 132px; }
+    .workspace.split .sword-canvas-wrap { height: 148px; }
     #sword-custom-img, #sword-custom-vid {
       position: absolute; inset: 0; width: 100%; height: 100%;
       object-fit: contain; pointer-events: none; display: none;
@@ -287,7 +289,18 @@
     body.bankai #sword-custom-img, body.bankai #sword-custom-vid {
       filter: drop-shadow(0 0 22px rgba(239,68,68,.38));
     }
-    canvas#sword { position: relative; z-index: 2; width: 100%; height: 100%; display: block; }
+    canvas#sword3d {
+      position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%;
+      display: none; cursor: grab; touch-action: none;
+    }
+    canvas#sword3d.dragging { cursor: grabbing; }
+    canvas#sword { position: relative; z-index: 2; width: 100%; height: 100%; display: block; pointer-events: none; }
+    .sword-3d-hint {
+      position: absolute; right: 8px; bottom: 4px; z-index: 3; pointer-events: none;
+      font-size: 9px; font-family: var(--mono); letter-spacing: .06em;
+      color: rgba(154,167,178,0.55); display: none;
+    }
+    .sword-3d-hint.show { display: block; }
     .sword-hud {
       width: 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
       gap: 6px; font-size: 11px; padding: 2px 6px 0;
@@ -458,7 +471,9 @@
           <div class="sword-canvas-wrap">
             <img id="sword-custom-img" alt="Custom Zangetsu sword" />
             <video id="sword-custom-vid" autoplay loop muted playsinline></video>
+            <canvas id="sword3d"></canvas>
             <canvas id="sword"></canvas>
+            <div class="sword-3d-hint" id="sword-3d-hint">3D · drag to tilt</div>
           </div>
           <div class="viz-bars" id="viz-bars"></div>
           <div class="sword-hud">
@@ -615,18 +630,18 @@
         <button id="btn-sync-connectors" class="primary">Sync All Apps Now</button>
       </div>
 
-      <!-- Custom HD Swords (PNG / WebP / GIF / WebM) -->
+      <!-- Custom HD Swords (GLB 3D / PNG / WebP / GIF / WebM) -->
       <div class="card">
         <div class="row between">
-          <strong>Custom HD Swords (Optional Local Artwork / WebM Loops)</strong>
+          <strong>Custom HD Swords (3D GLB Models / Artwork / WebM)</strong>
           <span class="badge" id="sword-art-badge">procedural</span>
         </div>
-        <div class="muted" style="font-size:12px;">Drop in HD transparent PNG, WebP, GIF, or WebM clips (max 15 MB, stored privately in <code class="mono">data/swords/</code>) to replace any blade while keeping transformation VFX &amp; audio. Share <code class="mono">.glb</code>/<code class="mono">.gltf</code> 3D models later if you want interactive 3D rendering.</div>
+        <div class="muted" style="font-size:12px;">Upload <code class="mono">.glb</code> (v2) 3D sword models or HD transparent PNG/WebP/GIF/WebM (max 25 MB, stored privately in <code class="mono">data/swords/</code>). 3D swords auto-align horizontally with animated cloth ribbons (Shikai), broken steel chain (Bankai), lighting glint, transformation VFX &amp; audio. Drag the 3D blade to inspect it.</div>
         <div class="grid-3">
           <div class="row between" style="background:var(--surface-3);padding:8px 10px;border-radius:7px;border:1px solid var(--border);">
             <span style="font-size:12px;">Sealed: <strong id="sw-sealed-state" class="muted">built-in</strong></span>
             <div class="row" style="gap:4px;">
-              <input type="file" id="file-sw-sealed" accept=".png,.webp,.gif,.webm,image/png,image/webp,image/gif,video/webm" style="display:none;" />
+              <input type="file" id="file-sw-sealed" accept=".glb,.png,.webp,.gif,.webm,model/gltf-binary,image/png,image/webp,image/gif,video/webm" style="display:none;" />
               <button onclick="$('file-sw-sealed').click()">Upload</button>
               <button onclick="resetSword('sealed')">Reset</button>
             </div>
@@ -634,7 +649,7 @@
           <div class="row between" style="background:var(--surface-3);padding:8px 10px;border-radius:7px;border:1px solid var(--border);">
             <span style="font-size:12px;">Shikai: <strong id="sw-shikai-state" class="muted">built-in</strong></span>
             <div class="row" style="gap:4px;">
-              <input type="file" id="file-sw-shikai" accept=".png,.webp,.gif,.webm,image/png,image/webp,image/gif,video/webm" style="display:none;" />
+              <input type="file" id="file-sw-shikai" accept=".glb,.png,.webp,.gif,.webm,model/gltf-binary,image/png,image/webp,image/gif,video/webm" style="display:none;" />
               <button onclick="$('file-sw-shikai').click()">Upload</button>
               <button onclick="resetSword('shikai')">Reset</button>
             </div>
@@ -642,7 +657,7 @@
           <div class="row between" style="background:var(--surface-3);padding:8px 10px;border-radius:7px;border:1px solid var(--border);">
             <span style="font-size:12px;">Bankai: <strong id="sw-bankai-state" class="muted">built-in</strong></span>
             <div class="row" style="gap:4px;">
-              <input type="file" id="file-sw-bankai" accept=".png,.webp,.gif,.webm,image/png,image/webp,image/gif,video/webm" style="display:none;" />
+              <input type="file" id="file-sw-bankai" accept=".glb,.png,.webp,.gif,.webm,model/gltf-binary,image/png,image/webp,image/gif,video/webm" style="display:none;" />
               <button onclick="$('file-sw-bankai').click()">Upload</button>
               <button onclick="resetSword('bankai')">Reset</button>
             </div>
@@ -1047,31 +1062,52 @@
           if (meta) loaded++;
           const el = $("sw-" + slot + "-state");
           if (el) {
-            el.textContent = meta ? meta.file : "built-in";
+            el.textContent = meta ? (meta.kind === "model" ? `3D · ${meta.file}` : meta.file) : "built-in";
             el.style.color = meta ? "var(--green)" : "var(--mist)";
           }
         }
-        $("sword-art-badge").textContent = loaded ? `${loaded}/3 custom HD` : "procedural";
+        $("sword-art-badge").textContent = loaded ? `${loaded}/3 custom` : "procedural";
         $("sword-art-badge").className = "badge " + (loaded ? "ok" : "");
         syncCustomSwordLayer();
       } catch {}
     }
 
     function syncCustomSwordLayer() {
-      const meta = uiState.swordStatus[uiState.blade];
-      const img = $("sword-custom-img"), vid = $("sword-custom-vid");
+      const slot = uiState.blade;
+      const meta = uiState.swordStatus[slot];
+      const img = $("sword-custom-img"), vid = $("sword-custom-vid"), c3d = $("sword3d"), hint = $("sword-3d-hint");
       if (!meta) {
         img.style.display = "none"; vid.style.display = "none";
-        if (vid.getAttribute("src")) { vid.pause(); vid.removeAttribute("src"); }
+        if (vid.getAttribute("src")) { vid.pause(); vid.removeAttribute("src"); vid.dataset.url = ""; }
+        c3d.style.display = "none"; hint.classList.remove("show");
+        window.Zangetsu3D?.hide();
         return;
       }
-      const url = `/api/sword?slot=${encodeURIComponent(uiState.blade)}&token=${encodeURIComponent(TOKEN)}&v=${encodeURIComponent(meta.file)}`;
-      if (meta.kind === "video") {
+      const url = `/api/sword?slot=${encodeURIComponent(slot)}&token=${encodeURIComponent(TOKEN)}&v=${encodeURIComponent(meta.file)}`;
+      if (meta.kind === "model") {
+        img.style.display = "none"; vid.style.display = "none";
+        if (vid.getAttribute("src")) { vid.pause(); vid.removeAttribute("src"); vid.dataset.url = ""; }
+        if (window.Zangetsu3D) {
+          c3d.style.display = "block";
+          hint.classList.add("show");
+          window.Zangetsu3D.show(slot, url, meta.file).catch(() => {
+            c3d.style.display = "none"; hint.classList.remove("show");
+            uiState.swordStatus[slot] = null;
+          });
+        } else {
+          // 3D module still initializing; keep pending so onReady can display it immediately.
+          c3d.style.display = "block";
+          hint.classList.add("show");
+          window._pendingSword3D = { slot, url, file: meta.file };
+        }
+      } else if (meta.kind === "video") {
+        window.Zangetsu3D?.hide(); c3d.style.display = "none"; hint.classList.remove("show");
         img.style.display = "none";
         if (vid.dataset.url !== url) { vid.dataset.url = url; vid.src = url; }
         vid.style.display = "block";
         vid.play().catch(() => {});
       } else {
+        window.Zangetsu3D?.hide(); c3d.style.display = "none"; hint.classList.remove("show");
         vid.style.display = "none";
         if (vid.getAttribute("src")) { vid.pause(); vid.removeAttribute("src"); vid.dataset.url = ""; }
         if (img.dataset.url !== url) { img.dataset.url = url; img.src = url; }
@@ -1090,13 +1126,15 @@
         });
         const d = await r.json().catch(() => ({ error: "Upload failed." }));
         if (!r.ok || !d.ok) throw new Error(d.error || `HTTP ${r.status}`);
-        toast(`Loaded custom HD ${slot} (${d.file}).`);
+        toast(`Loaded custom ${d.kind === "model" ? "3D " : ""}${slot} (${d.file}).`);
+        window.Zangetsu3D?.invalidate(slot);
         await refreshSwordStatus();
       } catch (e) { toast(e.message, true); }
     }
     window.resetSword = async slot => {
       try {
         await fetch(`/api/sword?slot=${encodeURIComponent(slot)}`, { method: "DELETE", headers: { "X-Zangetsu-Token": TOKEN } });
+        window.Zangetsu3D?.invalidate(slot);
         toast(`Reset ${slot} sword to built-in renderer.`);
         await refreshSwordStatus();
       } catch (e) { toast(e.message, true); }
@@ -1130,6 +1168,7 @@
     }
 
     function triggerTransformFx(kind) {
+      window.Zangetsu3D?.pulse(kind);
       if (uiState.reducedMotion) return;
       const fxOv = $("fx-overlay");
       fxOv.className = "";
@@ -1573,8 +1612,8 @@
       $("btn-toggle-viz").classList.toggle("primary", uiState.splitOpen);
       $("btn-toggle-viz").textContent = uiState.splitOpen ? "Hide Visuals" : "Visuals";
       // Re-measure sword canvas as sidebar smoothly resizes
-      setTimeout(resizeSwordCanvas, 120);
-      setTimeout(resizeSwordCanvas, 480);
+      setTimeout(() => { resizeSwordCanvas(); window.Zangetsu3D?.resize(); }, 120);
+      setTimeout(() => { resizeSwordCanvas(); window.Zangetsu3D?.resize(); }, 480);
     }
 
     function appendMsg(cls, text, meta = "") {
@@ -2012,8 +2051,9 @@
     });
     $("btn-phone-unpair").addEventListener("click", async () => { if (!confirm("Unpair phone?")) return; try { await api("phone.unpair"); $("phone-pair-out").style.display = "none"; toast("Phone unpaired."); loadSystem(); } catch (e) { toast(e.message, true); } });
     $("sel-autonomy").addEventListener("change", async e => { try { await api("settings.set", { key: "autonomy", value: e.target.value }); toast(`Autonomy set to ${e.target.value}.`); refreshStatus(); } catch (err) { toast(err.message, true); } });
-    $("chk-reduced-motion").addEventListener("change", async e => { uiState.reducedMotion = e.target.checked; $("app").classList.toggle("no-motion", uiState.reducedMotion); try { await api("settings.set", { key: "motion.reduced", value: uiState.reducedMotion ? "true" : "false" }); } catch {} });
+    $("chk-reduced-motion").addEventListener("change", async e => { uiState.reducedMotion = e.target.checked; $("app").classList.toggle("no-motion", uiState.reducedMotion); window.Zangetsu3D?.setReduced(uiState.reducedMotion); try { await api("settings.set", { key: "motion.reduced", value: uiState.reducedMotion ? "true" : "false" }); } catch {} });
     $("chk-ui-sound").addEventListener("change", e => { uiState.soundEnabled = e.target.checked; });
+    window.ZangetsuUIState = uiState;
 
     // ------------------------------------------------------------ SSE Live Link
     function connectSse() {
@@ -2074,6 +2114,607 @@
     loadLastScene();
     connectSse();
     setInterval(refreshStatus, 10_000);
+  </script>
+
+  <script type="module">
+    import * as THREE from "/vendor/three.module.js";
+    import { GLTFLoader } from "/vendor/GLTFLoader.js";
+
+    const canvas = document.getElementById("sword3d");
+    if (!canvas) throw new Error("Missing #sword3d");
+
+    let renderer = null;
+    try {
+      renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: "high-performance" });
+    } catch (e) {
+      console.warn("WebGL unavailable — using 2D procedural sword fallback.", e);
+    }
+
+    if (renderer) {
+      renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.28;
+      renderer.setClearColor(0x000000, 0);
+
+      const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(28, 3.2, 0.05, 100);
+      camera.position.set(0, 0, 10);
+
+      // Build a soft procedural studio reflection map (zero external HDRI files needed).
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const envScene = new THREE.Scene();
+      envScene.background = new THREE.Color(0x0e1319);
+      const makePanel = (color, intensity, pos, rot, sx, sy) => {
+        const m = new THREE.Mesh(
+          new THREE.PlaneGeometry(sx, sy),
+          new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(intensity), side: THREE.DoubleSide })
+        );
+        m.position.set(...pos); m.rotation.set(...rot); envScene.add(m);
+      };
+      makePanel(0xeef8ff, 3.8, [0, 6, 4], [Math.PI / 2.6, 0, 0], 16, 3.5);   // crisp overhead steel strip
+      makePanel(0x80dbed, 2.8, [-8, 1, -2], [0, Math.PI / 2, 0], 10, 6);     // cool left rim
+      makePanel(0xffffff, 3.2, [5, -1, 7], [0, -Math.PI / 6, 0], 14, 4);     // bright front broadside sheen
+      makePanel(0x9fc4dc, 2.2, [-4, 0, 8], [0, Math.PI / 8, 0], 12, 4);      // soft grazing face fill
+      makePanel(0xf05252, 1.8, [2, -5, -4], [-Math.PI / 2.5, 0, 0], 14, 3);  // subtle lower ember bounce
+      const envTex = pmrem.fromScene(envScene, 0.04).texture;
+      scene.environment = envTex;
+      pmrem.dispose();
+
+      // Studio lighting rig tuned for both bright silver steel and obsidian black blades.
+      const hemi = new THREE.HemisphereLight(0xeef8ff, 0x263240, 1.6);
+      scene.add(hemi);
+      const key = new THREE.DirectionalLight(0xffffff, 3.1);
+      key.position.set(4.5, 4.0, 6.2);
+      scene.add(key);
+      const fill = new THREE.DirectionalLight(0xe0eef8, 1.75);
+      fill.position.set(-4.0, -1.2, 5.8);
+      scene.add(fill);
+      const rim = new THREE.DirectionalLight(0x80dbed, 3.0);
+      rim.position.set(-1.5, 2.8, -5.0);
+      scene.add(rim);
+      const backLow = new THREE.DirectionalLight(0x8db4d8, 1.55);
+      backLow.position.set(4.5, -2.5, -3.5);
+      scene.add(backLow);
+      const sweepLight = new THREE.PointLight(0xdbf6ff, 8.5, 11, 1.3);
+      sweepLight.position.set(0, 0.6, 2.2);
+      scene.add(sweepLight);
+
+      const stageGroup = new THREE.Group();
+      scene.add(stageGroup);
+
+      // Per-slot pose/framing (all 3 Sketchfab GLBs load vertically along +Y with hilt at top, tip at bottom, broadside facing ±Z).
+      // Rotating +90° around Z puts hilt cleanly on LEFT (-X) and tip cleanly on RIGHT (+X).
+      const SLOT_CFG = {
+        sealed: {
+          rx: 0, ry: 0, rz: Math.PI / 2,
+          rimColor: 0xaad8f0, sweepColor: 0xe6f6ff, sweepInt: 6.5,
+          fitW: 0.88, fitH: 0.78, shiftX: 0.0,
+          exposure: 1.24, hasRibbons: false, hasChain: false,
+          moteColor: 0xc2e6f7, moteCount: 24,
+        },
+        shikai: {
+          rx: 0, ry: 0, rz: Math.PI / 2,
+          rimColor: 0x9de6f5, sweepColor: 0xdff9ff, sweepInt: 11.5,
+          fitW: 0.82, fitH: 0.82, shiftX: -0.055,
+          exposure: 1.48, hasRibbons: true, hasChain: false,
+          moteColor: 0x9ce8f7, moteCount: 34,
+        },
+        bankai: {
+          rx: 0, ry: 0, rz: Math.PI / 2,
+          rimColor: 0xf87171, sweepColor: 0xff9494, sweepInt: 13.0,
+          fitW: 0.85, fitH: 0.80, shiftX: -0.04,
+          exposure: 1.56, hasRibbons: false, hasChain: true,
+          moteColor: 0xef4444, moteCount: 44,
+        },
+      };
+
+      const loader = new GLTFLoader();
+      const cache = new Map(); // slot -> { url, group, boxSize, ribbons, chain, motes, dispose }
+      let activeSlot = null;
+      let activeEntry = null;
+      let visible = false;
+      let reduced = false;
+      let pulseT = 0; // 0..1 decaying kick on transformation
+      let pulseKind = "shikai";
+
+      // Pointer drag tilt state (springs smoothly back to horizontal when released).
+      let dragging = false, lastPx = 0, lastPy = 0;
+      let tiltX = 0, tiltY = 0, targetTiltX = 0, targetTiltY = 0;
+      let dragVelX = 0;
+
+      canvas.addEventListener("pointerdown", e => {
+        dragging = true; lastPx = e.clientX; lastPy = e.clientY;
+        canvas.classList.add("dragging");
+        canvas.setPointerCapture?.(e.pointerId);
+      });
+      canvas.addEventListener("pointermove", e => {
+        if (!dragging) return;
+        const dx = e.clientX - lastPx, dy = e.clientY - lastPy;
+        lastPx = e.clientX; lastPy = e.clientY;
+        dragVelX = dx;
+        targetTiltY = Math.max(-1.15, Math.min(1.15, targetTiltY + dx * 0.011));
+        targetTiltX = Math.max(-0.55, Math.min(0.55, targetTiltX + dy * 0.008));
+        if (activeEntry?.chain) {
+          activeEntry.chain.vels[0] += Math.max(-5, Math.min(5, -dx * 0.25));
+        }
+      });
+      const endDrag = () => { dragging = false; canvas.classList.remove("dragging"); targetTiltX = 0; targetTiltY = 0; dragVelX = 0; };
+      canvas.addEventListener("pointerup", endDrag);
+      canvas.addEventListener("pointercancel", endDrag);
+      canvas.addEventListener("pointerleave", () => { if (!dragging) { targetTiltX = 0; targetTiltY = 0; } });
+
+      // Soft radial dot texture for spiritual motes / embers
+      const makeMoteTex = () => {
+        const c = document.createElement("canvas"); c.width = 32; c.height = 32;
+        const x = c.getContext("2d");
+        const g = x.createRadialGradient(16, 16, 0, 16, 16, 15);
+        g.addColorStop(0, "rgba(255,255,255,1)");
+        g.addColorStop(0.35, "rgba(255,255,255,0.65)");
+        g.addColorStop(1, "rgba(255,255,255,0)");
+        x.fillStyle = g; x.fillRect(0, 0, 32, 32);
+        const tex = new THREE.CanvasTexture(c);
+        tex.needsUpdate = true;
+        return tex;
+      };
+      const moteTex = makeMoteTex();
+
+      // Woven off-white cloth/bandage texture for Shikai flowing ribbons
+      const makeClothTex = () => {
+        const c = document.createElement("canvas"); c.width = 128; c.height = 32;
+        const x = c.getContext("2d");
+        const g = x.createLinearGradient(0, 0, 128, 0);
+        g.addColorStop(0, "rgba(240,246,250,0.98)");
+        g.addColorStop(0.65, "rgba(220,232,240,0.88)");
+        g.addColorStop(1, "rgba(200,218,232,0.0)"); // feathered frayed tip fade
+        x.fillStyle = g; x.fillRect(0, 0, 128, 32);
+        // Subtle weave lines
+        x.strokeStyle = "rgba(155,175,192,0.22)"; x.lineWidth = 1;
+        for (let i = 0; i < 128; i += 6) { x.beginPath(); x.moveTo(i, 0); x.lineTo(i + 4, 32); x.stroke(); }
+        const tex = new THREE.CanvasTexture(c);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        return tex;
+      };
+      const clothTex = makeClothTex();
+
+      // Build 3D flowing white cloth bandage strips anchored to Shikai hilt end (-X).
+      function createRibbons(boxSize) {
+        const group = new THREE.Group();
+        const L = boxSize.x;
+        const baseX = -L * 0.448;
+        const specs = [
+          { len: L * 0.25, wid: L * 0.024, y: -0.012 * L, z: 0.025, phase: 0.0, spd: 2.8, amp: L * 0.032, droop: -L * 0.022 },
+          { len: L * 0.22, wid: L * 0.018, y: -0.038 * L, z: -0.018, phase: 2.1, spd: 3.4, amp: L * 0.038, droop: -L * 0.044 },
+          { len: L * 0.17, wid: L * 0.013, y: -0.024 * L, z: 0.042, phase: 4.0, spd: 4.1, amp: L * 0.024, droop: -L * 0.008 },
+        ];
+        const segs = 22;
+        const items = specs.map(sp => {
+          const geo = new THREE.PlaneGeometry(sp.len, sp.wid, segs, 1);
+          // Shift so vertex u=0 is right at anchor (x=0) extending toward -X (x=-len).
+          geo.translate(-sp.len / 2, 0, 0);
+          const pos = geo.attributes.position;
+          const base = new Float32Array(pos.array.length);
+          base.set(pos.array);
+          const mat = new THREE.MeshStandardMaterial({
+            map: clothTex,
+            transparent: true,
+            alphaTest: 0.02,
+            roughness: 0.85,
+            metalness: 0.05,
+            emissive: new THREE.Color(0x1f3a47),
+            emissiveIntensity: 0.35,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          });
+          const mesh = new THREE.Mesh(geo, mat);
+          mesh.position.set(baseX, sp.y, sp.z);
+          group.add(mesh);
+          return { mesh, geo, base, sp };
+        });
+        return {
+          group,
+          update(t, energy, kick) {
+            const ampScale = reduced ? 0.15 : 0.72 + energy * 0.8 + kick * 1.45;
+            for (const r of items) {
+              const p = r.geo.attributes.position;
+              const arr = p.array;
+              const b = r.base;
+              const { len, phase, spd, amp, droop } = r.sp;
+              for (let i = 0; i < p.count; i++) {
+                const bx = b[i * 3], by = b[i * 3 + 1], bz = b[i * 3 + 2];
+                const u = Math.min(1, Math.max(0, -bx / len)); // 0 at handle, 1 at trailing tip
+                const waveY = Math.sin(t * spd - u * 5.2 + phase) * amp * u * ampScale
+                            + Math.sin(t * (spd * 1.73) - u * 8.4 + phase) * (amp * 0.28) * u * ampScale;
+                const waveZ = Math.cos(t * (spd * 0.85) - u * 4.3 + phase * 1.3) * amp * 0.85 * u * ampScale;
+                const taper = 1 - u * 0.42;
+                arr[i * 3] = bx;
+                arr[i * 3 + 1] = by * taper + droop * u * u + waveY;
+                arr[i * 3 + 2] = bz + waveZ;
+              }
+              p.needsUpdate = true;
+              r.geo.computeVertexNormals();
+            }
+          },
+          dispose() {
+            for (const r of items) { r.geo.dispose(); r.mesh.material.dispose(); }
+          },
+        };
+      }
+
+      // Build 3D articulated broken black steel chain hanging off Bankai pommel (-X).
+      function createChain(boxSize) {
+        const L = boxSize.x;
+        const anchor = new THREE.Group();
+        anchor.position.set(-L * 0.464, -0.002 * L, 0);
+
+        const linkCount = 7;
+        const linkR = L * 0.0115;
+        const tubeR = L * 0.0031;
+        const fullGeo = new THREE.TorusGeometry(linkR, tubeR, 10, 22);
+        const brokenGeo = new THREE.TorusGeometry(linkR, tubeR, 10, 18, Math.PI * 1.55); // open broken final link!
+        const matDark = new THREE.MeshStandardMaterial({
+          color: 0x323946, metalness: 0.92, roughness: 0.24,
+          emissive: new THREE.Color(0x3a0808), emissiveIntensity: 0.22,
+        });
+        const matEdge = new THREE.MeshStandardMaterial({
+          color: 0x64748b, metalness: 0.95, roughness: 0.18,
+          emissive: new THREE.Color(0x521010), emissiveIntensity: 0.28,
+        });
+
+        const pivots = [];
+        const angles = new Array(linkCount).fill(0);
+        const vels = new Array(linkCount).fill(0);
+        const zAngles = new Array(linkCount).fill(0);
+        const zVels = new Array(linkCount).fill(0);
+        const step = linkR * 1.55;
+
+        let parent = anchor;
+        for (let i = 0; i < linkCount; i++) {
+          const piv = new THREE.Group();
+          if (i > 0) piv.position.set(0, -step, 0);
+          const isLast = i === linkCount - 1;
+          const mesh = new THREE.Mesh(isLast ? brokenGeo : fullGeo, i % 2 === 0 ? matDark : matEdge);
+          mesh.scale.set(0.68, 1.15, 0.85);
+          mesh.position.set(0, -linkR * 0.82, 0);
+          if (i % 2 === 1) mesh.rotation.y = Math.PI / 2;
+          if (isLast) mesh.rotation.z = -0.65;
+          piv.add(mesh);
+          parent.add(piv);
+          pivots.push(piv);
+          parent = piv;
+        }
+
+        // Initial graceful curve
+        for (let i = 0; i < linkCount; i++) angles[i] = -0.14 + i * 0.015;
+
+        return {
+          group: anchor,
+          vels,
+          kick(strength = 1) {
+            for (let i = 0; i < linkCount; i++) {
+              vels[i] += (i % 2 === 0 ? -1 : 1) * (3.2 + i * 0.7) * strength;
+              zVels[i] += (Math.random() - 0.5) * 2.2 * strength;
+            }
+          },
+          update(t, dt, energy) {
+            const wind = reduced ? 0 : (Math.sin(t * 1.85) * 0.35 + Math.sin(t * 3.1) * 0.16) * (0.8 + energy * 1.8);
+            const driftZ = reduced ? 0 : Math.cos(t * 1.4) * 0.18 * (0.8 + energy);
+            for (let i = 0; i < linkCount; i++) {
+              // Gentle leftward trail in stillness; whips freely during Bankai pulse.
+              const rest = i === 0 ? -0.34 : -0.05;
+              const spring = 20 - i * 1.5;
+              const damp = 2.6;
+              const acc = (rest - angles[i]) * spring - vels[i] * damp + wind * (0.45 + i * 0.12);
+              vels[i] += acc * dt;
+              angles[i] = Math.max(-1.25, Math.min(1.05, angles[i] + vels[i] * dt));
+
+              const accZ = -zAngles[i] * (16 - i) - zVels[i] * 2.4 + driftZ * (0.3 + i * 0.08);
+              zVels[i] += accZ * dt;
+              zAngles[i] = Math.max(-0.55, Math.min(0.55, zAngles[i] + zVels[i] * dt));
+
+              pivots[i].rotation.z = angles[i];
+              pivots[i].rotation.x = zAngles[i];
+            }
+          },
+          dispose() {
+            fullGeo.dispose(); brokenGeo.dispose(); matDark.dispose(); matEdge.dispose();
+          },
+        };
+      }
+
+      // Subtle floating spiritual motes / crimson embers along the horizontal blade
+      function createMotes(boxSize, colorHex, count, isBankai) {
+        const geo = new THREE.BufferGeometry();
+        const pos = new Float32Array(count * 3);
+        const seed = new Float32Array(count * 3);
+        for (let i = 0; i < count; i++) {
+          pos[i * 3] = (Math.random() - 0.5) * boxSize.x * 1.08;
+          pos[i * 3 + 1] = (Math.random() - 0.5) * boxSize.y * 1.5;
+          pos[i * 3 + 2] = (Math.random() - 0.5) * 0.9;
+          seed[i * 3] = 0.22 + Math.random() * 0.55; // upward drift speed
+          seed[i * 3 + 1] = Math.random() * Math.PI * 2; // phase
+          seed[i * 3 + 2] = (Math.random() - 0.5) * 0.25; // lateral drift
+        }
+        geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+        const mat = new THREE.PointsMaterial({
+          map: moteTex, color: colorHex, size: isBankai ? 0.14 : 0.10,
+          transparent: true, opacity: isBankai ? 0.85 : 0.62,
+          blending: THREE.AdditiveBlending, depthWrite: false,
+        });
+        const pts = new THREE.Points(geo, mat);
+        return {
+          group: pts,
+          update(dt, energy, t) {
+            if (reduced) { mat.opacity = isBankai ? 0.35 : 0.25; return; }
+            mat.opacity = (isBankai ? 0.68 : 0.45) + Math.min(0.32, energy * 0.38);
+            const attr = geo.attributes.position;
+            const arr = attr.array;
+            const halfX = boxSize.x * 0.56, halfY = boxSize.y * 1.2 + 0.55;
+            for (let i = 0; i < count; i++) {
+              arr[i * 3 + 1] += seed[i * 3] * (0.65 + energy * 0.9) * dt;
+              arr[i * 3] += (seed[i * 3 + 2] + Math.sin(t * 1.7 + seed[i * 3 + 1]) * 0.16) * dt;
+              if (arr[i * 3 + 1] > halfY || Math.abs(arr[i * 3]) > halfX) {
+                arr[i * 3] = (Math.random() - 0.45) * boxSize.x * 0.98;
+                arr[i * 3 + 1] = -halfY * (0.35 + Math.random() * 0.5);
+                arr[i * 3 + 2] = (Math.random() - 0.5) * 0.8;
+              }
+            }
+            attr.needsUpdate = true;
+          },
+          dispose() { geo.dispose(); mat.dispose(); },
+        };
+      }
+
+      function fitCamera(entry, slot) {
+        const rect = canvas.getBoundingClientRect();
+        const w = Math.max(10, rect.width || canvas.clientWidth || 640);
+        const h = Math.max(10, rect.height || canvas.clientHeight || 224);
+        renderer.setSize(w, h, false);
+        const aspect = w / h;
+        camera.aspect = aspect;
+        camera.updateProjectionMatrix();
+        if (!entry) return;
+        const cfg = SLOT_CFG[slot] || SLOT_CFG.sealed;
+        const bw = Math.max(0.2, entry.boxSize.x * (cfg.hasRibbons ? 1.18 : cfg.hasChain ? 1.09 : 1.02));
+        const bh = Math.max(0.2, entry.boxSize.y * (cfg.hasChain ? 1.22 : 1.08));
+        const bd = entry.boxSize.z;
+        const halfV = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
+        const distV = (bh * 0.5) / (halfV * cfg.fitH);
+        const distH = (bw * 0.5) / (halfV * aspect * cfg.fitW);
+        const dist = Math.max(distV, distH) + bd * 0.65;
+        const sx = entry.boxSize.x * cfg.shiftX;
+        camera.position.set(sx, 0, dist);
+        camera.lookAt(sx, 0, 0);
+      }
+
+      function buildEntry(gltf, slot) {
+        const cfg = SLOT_CFG[slot] || SLOT_CFG.sealed;
+        const holder = new THREE.Group();
+        const orient = new THREE.Group();
+        const raw = gltf.scene;
+
+        // Upgrade material response gently so dark blades stay razor-crisp and metallic.
+        raw.traverse(obj => {
+          if (!obj.isMesh) return;
+          obj.castShadow = false; obj.receiveShadow = false;
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const m of mats) {
+            if (!m) continue;
+            m.envMapIntensity = slot === "bankai" ? 2.15 : slot === "shikai" ? 1.95 : 1.35;
+            if ((slot === "bankai" || slot === "shikai") && "roughness" in m) m.roughness = Math.min(m.roughness ?? 0.5, slot === "bankai" ? 0.42 : 0.44);
+            m.needsUpdate = true;
+          }
+        });
+
+        orient.add(raw);
+        // Apply horizontal orientation from SLOT_CFG; if a user uploads an arbitrary horizontal GLB, detect longest axis automatically.
+        raw.updateMatrixWorld(true);
+        const rawBox = new THREE.Box3().setFromObject(raw);
+        const rawSize = rawBox.getSize(new THREE.Vector3());
+        if (rawSize.z > rawSize.x && rawSize.z > rawSize.y) {
+          orient.rotation.set(cfg.rx, cfg.ry + Math.PI / 2, 0);
+        } else if (rawSize.y > rawSize.x && rawSize.y > rawSize.z) {
+          orient.rotation.set(cfg.rx, cfg.ry, cfg.rz);
+        } else {
+          orient.rotation.set(cfg.rx, cfg.ry, 0);
+        }
+
+        // Normalize longest dimension to ~6.0 world units and center cleanly at (0, 0, 0).
+        orient.updateMatrixWorld(true);
+        const rotBox = new THREE.Box3().setFromObject(orient);
+        const rotSize = rotBox.getSize(new THREE.Vector3());
+        const maxDim = Math.max(rotSize.x, rotSize.y, rotSize.z, 0.001);
+        const normScale = 6.0 / maxDim;
+        orient.scale.setScalar(normScale);
+        orient.updateMatrixWorld(true);
+        const centeredBox = new THREE.Box3().setFromObject(orient);
+        const center = centeredBox.getCenter(new THREE.Vector3());
+        orient.position.sub(center);
+        orient.updateMatrixWorld(true);
+
+        const finalBox = new THREE.Box3().setFromObject(orient);
+        const boxSize = finalBox.getSize(new THREE.Vector3());
+        holder.add(orient);
+
+        const ribbons = cfg.hasRibbons ? createRibbons(boxSize) : null;
+        if (ribbons) holder.add(ribbons.group);
+        const chain = cfg.hasChain ? createChain(boxSize) : null;
+        if (chain) holder.add(chain.group);
+        const motes = createMotes(boxSize, cfg.moteColor, cfg.moteCount, slot === "bankai");
+        holder.add(motes.group);
+
+        return {
+          group: holder,
+          orient,
+          boxSize,
+          ribbons,
+          chain,
+          motes,
+          dispose() {
+            ribbons?.dispose();
+            chain?.dispose();
+            motes?.dispose();
+            raw.traverse(obj => {
+              if (!obj.isMesh) return;
+              obj.geometry?.dispose?.();
+              const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+              for (const m of mats) {
+                if (!m) continue;
+                for (const k of ["map", "normalMap", "roughnessMap", "metalnessMap", "emissiveMap"]) m[k]?.dispose?.();
+                m.dispose?.();
+              }
+            });
+          },
+        };
+      }
+
+      async function loadSlot(slot, url) {
+        const prev = cache.get(slot);
+        if (prev && prev.url === url) return prev;
+        if (prev) { stageGroup.remove(prev.group); prev.dispose(); cache.delete(slot); }
+        const gltf = await loader.loadAsync(url);
+        const entry = buildEntry(gltf, slot);
+        entry.url = url;
+        cache.set(slot, entry);
+        return entry;
+      }
+
+      function applySlotMood(slot) {
+        const cfg = SLOT_CFG[slot] || SLOT_CFG.sealed;
+        rim.color.setHex(cfg.rimColor);
+        sweepLight.color.setHex(cfg.sweepColor);
+        sweepLight.intensity = cfg.sweepInt;
+        renderer.toneMappingExposure = cfg.exposure;
+      }
+
+      async function show(slot, url) {
+        activeSlot = slot;
+        visible = true;
+        applySlotMood(slot);
+        const entry = await loadSlot(slot, url);
+        if (activeSlot !== slot || !visible) return;
+        if (activeEntry && activeEntry !== entry) stageGroup.remove(activeEntry.group);
+        activeEntry = entry;
+        if (!stageGroup.children.includes(entry.group)) stageGroup.add(entry.group);
+        fitCamera(entry, slot);
+        if (slot === "bankai") entry.chain?.kick(1.2);
+      }
+
+      function hide() {
+        visible = false;
+        if (activeEntry) stageGroup.remove(activeEntry.group);
+        activeEntry = null;
+      }
+
+      function invalidate(slot) {
+        const prev = cache.get(slot);
+        if (prev) {
+          if (activeEntry === prev) { stageGroup.remove(prev.group); activeEntry = null; }
+          prev.dispose();
+          cache.delete(slot);
+        }
+      }
+
+      function pulse(kind) {
+        pulseKind = kind || activeSlot || "shikai";
+        pulseT = 1.0;
+        if (activeEntry?.chain) activeEntry.chain.kick(kind === "bankai" ? 2.1 : 1.0);
+      }
+
+      function setReduced(flag) { reduced = !!flag; }
+      function resize() { if (visible && activeEntry) fitCamera(activeEntry, activeSlot); }
+
+      new ResizeObserver(() => resize()).observe(canvas);
+
+      // Debug/verification hook for tuning per-slot orientation cleanly without reloading.
+      function setSlotOffset(slot, rx, ry, rz) {
+        const cfg = SLOT_CFG[slot];
+        if (!cfg) return;
+        cfg.rx = rx; cfg.ry = ry; cfg.rz = rz;
+        const entry = cache.get(slot);
+        if (entry?.orient) {
+          entry.orient.rotation.set(rx, ry, rz);
+          entry.orient.updateMatrixWorld(true);
+          const b = new THREE.Box3().setFromObject(entry.orient);
+          entry.orient.position.sub(b.getCenter(new THREE.Vector3()));
+          entry.boxSize = b.getSize(new THREE.Vector3());
+          if (activeSlot === slot) fitCamera(entry, slot);
+        }
+      }
+
+      function debugInfo() {
+        return {
+          visible,
+          activeSlot,
+          loaded: [...cache.keys()],
+          boxSize: activeEntry ? { x: +activeEntry.boxSize.x.toFixed(3), y: +activeEntry.boxSize.y.toFixed(3), z: +activeEntry.boxSize.z.toFixed(3) } : null,
+          canvas: { w: canvas.width, h: canvas.height },
+        };
+      }
+
+      window.Zangetsu3D = { show, hide, invalidate, pulse, setReduced, resize, setSlotOffset, debugInfo };
+
+      // Render loop (only renders when a 3D sword is visible).
+      let lastMs = performance.now();
+      function frame(nowMs) {
+        requestAnimationFrame(frame);
+        const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastMs) / 1000));
+        lastMs = nowMs;
+        if (!visible || !activeEntry) return;
+
+        const t = nowMs / 1000;
+        const st = window.ZangetsuUIState;
+        const energy = st ? (st.mood === "speaking" || st.mood === "listening" ? Math.max(0.25, st.level * 2.2) : st.mood === "thinking" ? 0.55 : 0.14) : 0.14;
+
+        if (pulseT > 0) pulseT = Math.max(0, pulseT - dt * (pulseKind === "bankai" ? 1.1 : 1.55));
+        const easeKick = pulseT * pulseT;
+
+        // Smooth pointer tilt damping + subtle living hover breathing.
+        tiltX += (targetTiltX - tiltX) * Math.min(1, dt * 8.5);
+        tiltY += (targetTiltY - tiltY) * Math.min(1, dt * 8.5);
+
+        const floatY = reduced ? 0 : Math.sin(t * (activeSlot === "bankai" ? 1.9 : 1.35)) * 0.055;
+        const breatheRx = reduced ? 0 : Math.sin(t * 0.9) * 0.032;
+        const breatheRy = reduced ? 0 : Math.cos(t * 0.65) * 0.045;
+        const breatheRz = reduced ? 0 : Math.sin(t * 0.72) * 0.012;
+        const kickScale = reduced ? 1 : 1 + easeKick * (pulseKind === "bankai" ? 0.075 : 0.045);
+        const kickRoll = reduced ? 0 : easeKick * (pulseKind === "bankai" ? 0.16 : -0.09);
+
+        activeEntry.group.position.set(0, floatY, 0);
+        activeEntry.group.scale.setScalar(kickScale);
+        activeEntry.group.rotation.set(tiltX + breatheRx + kickRoll, tiltY + breatheRy, breatheRz);
+
+        // Moving steel glint light sweeping smoothly across the horizontal blade.
+        const cfg = SLOT_CFG[activeSlot] || SLOT_CFG.sealed;
+        if (!reduced) {
+          const sx = Math.sin(t * (activeSlot === "bankai" ? 1.25 : 0.85)) * activeEntry.boxSize.x * 0.55;
+          sweepLight.position.set(sx, 0.5 + Math.cos(t * 0.7) * 0.4, 2.3);
+          sweepLight.intensity = cfg.sweepInt + easeKick * 12.0 + energy * 3.0;
+        } else {
+          sweepLight.position.set(0.6, 0.5, 2.3);
+          sweepLight.intensity = cfg.sweepInt;
+        }
+
+        activeEntry.ribbons?.update(t, energy, easeKick);
+        activeEntry.chain?.update(t, dt, energy);
+        activeEntry.motes?.update(dt, energy + easeKick * 1.1, t);
+
+        renderer.render(scene, camera);
+      }
+      requestAnimationFrame(frame);
+
+      // Flush any sword load requested before this module finished initializing.
+      if (window._pendingSword3D) {
+        const p = window._pendingSword3D;
+        window._pendingSword3D = null;
+        show(p.slot, p.url).catch(err => {
+          console.error("Failed to load 3D sword:", err);
+          canvas.style.display = "none";
+          document.getElementById("sword-3d-hint")?.classList.remove("show");
+          if (window.ZangetsuUIState) window.ZangetsuUIState.swordStatus[p.slot] = null;
+        });
+      }
+    }
   </script>
 </body>
 </html>

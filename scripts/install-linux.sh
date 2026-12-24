@@ -55,6 +55,28 @@ if [ -n "$SOUND_ZIP" ] && [ -f "$SOUND_ZIP" ] && command -v unzip >/dev/null 2>&
   echo "Installed local transformation sound clips into $ROOT/data/sounds"
 fi
 
+# Extract optional local 3D GLB sword models from ~/Downloads (kept strictly inside gitignored data/swords/)
+if command -v unzip >/dev/null 2>&1; then
+  extract_sword() {
+    local zip="$1" slot="$2"
+    [ -f "$zip" ] || return 0
+    local tmp
+    tmp="$(mktemp -d)"
+    unzip -jo "$zip" "*.glb" -d "$tmp" >/dev/null 2>&1 || true
+    local glb
+    glb="$(find "$tmp" -maxdepth 1 -type f -name '*.glb' | head -n 1)"
+    if [ -n "$glb" ]; then
+      mkdir -p "$ROOT/data/swords"
+      mv -f "$glb" "$ROOT/data/swords/${slot}.glb"
+      echo "Installed local 3D sword model: data/swords/${slot}.glb"
+    fi
+    rm -rf "$tmp"
+  }
+  extract_sword "$HOME/Downloads/original_zangetsu_-_bleach.zip" "sealed"
+  extract_sword "$HOME/Downloads/zangetsu_-_bleach.zip" "shikai"
+  extract_sword "$HOME/Downloads/bankai__tensa_zangetsu_-_bleach.zip" "bankai"
+fi
+
 # App menu launcher
 APP_DIR="$HOME/.local/share/applications"
 mkdir -p "$APP_DIR"

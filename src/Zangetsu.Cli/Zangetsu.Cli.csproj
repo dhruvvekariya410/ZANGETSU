@@ -2,6 +2,12 @@
   <PropertyGroup><OutputType>Exe</OutputType><AssemblyName>zangetsu-cli</AssemblyName><RootNamespace>Zangetsu.Cli</RootNamespace></PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="ui\index.html" LogicalName="ui.index.html" />
+    <EmbeddedResource Include="ui\vendor\three.core.js" LogicalName="ui.vendor.three.core.js" />
+    <EmbeddedResource Include="ui\vendor\three.module.js" LogicalName="ui.vendor.three.module.js" />
+    <EmbeddedResource Include="ui\vendor\GLTFLoader.js" LogicalName="ui.vendor.GLTFLoader.js" />
+    <EmbeddedResource Include="ui\vendor\BufferGeometryUtils.js" LogicalName="ui.vendor.BufferGeometryUtils.js" />
+    <EmbeddedResource Include="ui\vendor\SkeletonUtils.js" LogicalName="ui.vendor.SkeletonUtils.js" />
+    <EmbeddedResource Include="ui\vendor\THREE.LICENSE" LogicalName="ui.vendor.THREE.LICENSE" />
     <ProjectReference Include="..\Zangetsu.Core\Zangetsu.Core.csproj" />
   </ItemGroup>
 </Project>

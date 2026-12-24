@@ -50,7 +50,16 @@ static class UiServer
     };
 
     static readonly string[] SwordSlots = ["sealed", "shikai", "bankai"];
-    static readonly string[] SwordExts = [".webm", ".webp", ".png", ".gif"];
+    static readonly string[] SwordExts = [".glb", ".webm", ".webp", ".png", ".gif"];
+    static readonly Dictionary<string, (string LogicalName, string ContentType)> VendorAssets = new(StringComparer.Ordinal)
+    {
+        ["three.core.js"] = ("ui.vendor.three.core.js", "application/javascript; charset=utf-8"),
+        ["three.module.js"] = ("ui.vendor.three.module.js", "application/javascript; charset=utf-8"),
+        ["GLTFLoader.js"] = ("ui.vendor.GLTFLoader.js", "application/javascript; charset=utf-8"),
+        ["BufferGeometryUtils.js"] = ("ui.vendor.BufferGeometryUtils.js", "application/javascript; charset=utf-8"),
+        ["SkeletonUtils.js"] = ("ui.vendor.SkeletonUtils.js", "application/javascript; charset=utf-8"),
+        ["THREE.LICENSE"] = ("ui.vendor.THREE.LICENSE", "text/plain; charset=utf-8"),
+    };
 
     static readonly ConcurrentDictionary<Guid, StreamWriter> SseClients = new();
     static volatile string? LastSceneJson;
@@ -200,7 +209,7 @@ static class UiServer
         res.Headers["X-Frame-Options"] = "DENY";
         res.Headers["Referrer-Policy"] = "no-referrer";
         res.Headers["Cache-Control"] = "no-store";
-        res.Headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; frame-ancestors 'none'";
+        res.Headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' blob:; font-src 'self'; frame-ancestors 'none'";
     }
 
     static async Task Handle(HttpListenerContext ctx, int port, string token, byte[] htmlBytes, PipeClient pipe, CancellationToken stop)
@@ -243,6 +252,12 @@ static class UiServer
                 res.ContentLength64 = htmlBytes.Length;
                 await res.OutputStream.WriteAsync(htmlBytes, stop);
                 res.Close();
+                return;
+            }
+
+            if (req.HttpMethod == "GET" && path.StartsWith("/vendor/", StringComparison.Ordinal))
+            {
+                await ServeVendor(path["/vendor/".Length..], res, stop);
                 return;
             }
 
@@ -603,6 +618,50 @@ static class UiServer
         await WriteJson(res, 200, new { ok = true, slot, file = targetName, bytes = data.Length });
     }
 
+    static async Task ServeVendor(string name, HttpListenerResponse res, CancellationToken stop)
+    {
+        if (!VendorAssets.TryGetValue(name, out var asset))
+        {
+            await WriteJson(res, 404, new { error = "Vendor asset not found." });
+            return;
+        }
+        var asm = Assembly.GetExecutingAssembly();
+        byte[]? bytes = null;
+        using (var s = asm.GetManifestResourceStream(asset.LogicalName))
+        {
+            if (s != null)
+            {
+                using var ms = new MemoryStream();
+                await s.CopyToAsync(ms, stop);
+                bytes = ms.ToArray();
+            }
+        }
+        if (bytes == null)
+        {
+            var disk = Path.Combine(AppContext.BaseDirectory, "ui", "vendor", name);
+            if (File.Exists(disk)) bytes = await File.ReadAllBytesAsync(disk, stop);
+        }
+        if (bytes == null)
+        {
+            await WriteJson(res, 404, new { error = "Embedded vendor asset unavailable." });
+            return;
+        }
+        AddSecurityHeaders(res);
+        res.Headers["Cache-Control"] = "public, max-age=86400";
+        res.StatusCode = 200;
+        res.ContentType = asset.ContentType;
+        res.ContentLength64 = bytes.Length;
+        await res.OutputStream.WriteAsync(bytes, stop);
+        res.Close();
+    }
+
+    static string SwordKind(string ext) => ext switch
+    {
+        ".glb" => "model",
+        ".webm" => "video",
+        _ => "image",
+    };
+
     static (string Path, string Ext, string Mime)? FindSwordFile(string slot)
     {
         if (!SwordSlots.Contains(slot)) return null;
@@ -611,14 +670,21 @@ static class UiServer
         {
             var p = Path.Combine(dir, slot + ext);
             if (!File.Exists(p)) continue;
-            var mime = ext switch { ".webm" => "video/webm", ".webp" => "image/webp", ".gif" => "image/gif", _ => "image/png" };
+            var mime = ext switch
+            {
+                ".glb" => "model/gltf-binary",
+                ".webm" => "video/webm",
+                ".webp" => "image/webp",
+                ".gif" => "image/gif",
+                _ => "image/png",
+            };
             return (p, ext, mime);
         }
         return null;
     }
 
     static object? FindSwordMeta(string slot) => FindSwordFile(slot) is { } f
-        ? new { file = Path.GetFileName(f.Path), kind = f.Ext == ".webm" ? "video" : "image", mime = f.Mime }
+        ? new { file = Path.GetFileName(f.Path), kind = SwordKind(f.Ext), mime = f.Mime }
         : null;
 
     static void ClearSwordSlot(string slot)
@@ -635,6 +701,9 @@ static class UiServer
     {
         ext = "";
         if (b.Length < 12) return false;
+        // GLB v2 binary glTF ("glTF" magic + uint32 version 2)
+        if (b[0] == (byte)'g' && b[1] == (byte)'l' && b[2] == (byte)'T' && b[3] == (byte)'F'
+            && b[4] == 2 && b[5] == 0 && b[6] == 0 && b[7] == 0) { ext = ".glb"; return true; }
         // PNG
         if (b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47) { ext = ".png"; return true; }
         // GIF
@@ -679,10 +748,10 @@ static class UiServer
             await WriteJson(res, 400, new { error = "Use slot=sealed, shikai, or bankai." });
             return;
         }
-        const int maxBytes = 15 * 1024 * 1024;
+        const int maxBytes = 25 * 1024 * 1024;
         if (req.ContentLength64 > maxBytes)
         {
-            await WriteJson(res, 413, new { error = "Sword artwork/video must be under 15 MB." });
+            await WriteJson(res, 413, new { error = "Sword model/artwork/video must be under 25 MB." });
             return;
         }
         using var ms = new MemoryStream();
@@ -692,7 +761,7 @@ static class UiServer
         {
             if (ms.Length + read > maxBytes)
             {
-                await WriteJson(res, 413, new { error = "Sword artwork/video must be under 15 MB." });
+                await WriteJson(res, 413, new { error = "Sword model/artwork/video must be under 25 MB." });
                 return;
             }
             ms.Write(buf, 0, read);
@@ -700,7 +769,7 @@ static class UiServer
         var data = ms.ToArray();
         if (!LooksLikeSwordMedia(data, out var ext))
         {
-            await WriteJson(res, 400, new { error = "Only PNG, WebP, GIF, or WebM files are accepted." });
+            await WriteJson(res, 400, new { error = "Only GLB (v2), PNG, WebP, GIF, or WebM files are accepted." });
             return;
         }
         var dir = Path.GetFullPath(Paths.In("swords"));
@@ -708,7 +777,7 @@ static class UiServer
         ClearSwordSlot(slot);
         var targetName = slot + ext;
         await File.WriteAllBytesAsync(Path.Combine(dir, targetName), data, stop);
-        await WriteJson(res, 200, new { ok = true, slot, file = targetName, kind = ext == ".webm" ? "video" : "image", bytes = data.Length });
+        await WriteJson(res, 200, new { ok = true, slot, file = targetName, kind = SwordKind(ext), bytes = data.Length });
     }
 
     static async Task ServeSse(HttpListenerResponse res, PipeClient pipe, CancellationToken stop)
