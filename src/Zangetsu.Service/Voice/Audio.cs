@@ -147,23 +147,65 @@ public static class Devices
         if (!Zangetsu.Hands.PlatformInfo.HasTool("pactl")) return [];
         var (code, text, _) = Zangetsu.Hands.PlatformInfo.Run("pactl", ["list", kind, "short"], 3000);
         if (code != 0 || text.Length == 0) return [];
-        return [.. text.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split('\t')).Where(p => p.Length >= 2).Select(p => (object)new { id = p[1], name = p[1] })];
+        return [.. text.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(l => l.Split('\t'))
+            .Where(p => p.Length >= 2 && !LinuxAec.IsZangetsuAecName(p[1].Trim()))
+            .Select(p => (object)new { id = p[1].Trim(), name = p[1].Trim() })];
     }
     public static Task<object> List() => Task.FromResult<object>(new { microphones = Parse("sources"), speakers = Parse("sinks") });
 }
 
 public interface IMic : IDisposable { event Action<float[]>? Heard; void Start(); void Stop(); bool Running { get; } bool Echo { get; } string Name { get; } }
 
-/// <summary>Detects or loads PulseAudio/PipeWire module-echo-cancel on Linux so barge-in works without headphones.</summary>
+/// <summary>Detects, cleans up, and optionally loads PulseAudio/PipeWire module-echo-cancel on Linux (opt-in only).</summary>
 public static class LinuxAec
 {
     public static string? Source { get; private set; }
     public static string? Sink { get; private set; }
-    public static string Status { get; private set; } = "unchecked";
+    public static string Status { get; private set; } = "disabled (strict speaker gate active)";
     static bool _attempted;
 
-    public static bool EnsureLoaded()
+    public static bool IsZangetsuAecName(string? name) =>
+        !string.IsNullOrEmpty(name) &&
+        (name.Contains("zangetsu_aec", StringComparison.OrdinalIgnoreCase) ||
+         name.Contains("echo-cancel", StringComparison.OrdinalIgnoreCase) ||
+         name.Contains("echo_cancel", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Unloads any stale/duplicate zangetsu_aec module-echo-cancel instances left behind by earlier runs.</summary>
+    public static int CleanupStale()
     {
+        if (!Zangetsu.Hands.PlatformInfo.HasTool("pactl")) return 0;
+        var (code, mods, _) = Zangetsu.Hands.PlatformInfo.Run("pactl", ["list", "modules", "short"], 2000);
+        if (code != 0 || string.IsNullOrWhiteSpace(mods)) return 0;
+        var removed = 0;
+        foreach (var line in mods.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var cols = line.Split('\t');
+            if (cols.Length < 2) continue;
+            var modId = cols[0].Trim();
+            var modName = cols[1].Trim();
+            var args = cols.Length >= 3 ? cols[2] : "";
+            if (modName.Equals("module-echo-cancel", StringComparison.OrdinalIgnoreCase)
+                && (args.Contains("zangetsu_aec", StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(args)))
+            {
+                if (Zangetsu.Hands.PlatformInfo.Run("pactl", ["unload-module", modId], 1500).Code == 0)
+                    removed++;
+            }
+        }
+        Source = null;
+        Sink = null;
+        _attempted = false;
+        if (removed > 0) Log.Info($"unloaded {removed} stale module-echo-cancel instance(s)");
+        return removed;
+    }
+
+    public static bool EnsureLoaded(bool allowLoad = false)
+    {
+        if (!allowLoad)
+        {
+            Status = "disabled (using real mic + strict speaker gate)";
+            return false;
+        }
         if (Source != null && Sink != null) return true;
         if (_attempted) return HasVerifiedPair;
         _attempted = true;
@@ -181,7 +223,7 @@ public static class LinuxAec
             Status = $"active ({Source})";
             return true;
         }
-        // Try loading module-echo-cancel (webrtc preferred, fallback to default)
+        // Only load ONE instance when explicitly opted in via voice.linuxAec=true.
         var r = Zangetsu.Hands.PlatformInfo.Run("pactl", ["load-module", "module-echo-cancel", "aec_method=webrtc", "source_name=zangetsu_aec_src", "sink_name=zangetsu_aec_sink"], 3000);
         if (r.Code != 0)
             r = Zangetsu.Hands.PlatformInfo.Run("pactl", ["load-module", "module-echo-cancel", "source_name=zangetsu_aec_src", "sink_name=zangetsu_aec_sink"], 3000);

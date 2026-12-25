@@ -47,7 +47,18 @@ public sealed class Conversation : IVoice, IDisposable
 
     public Conversation(Kernel kernel, IMic? mic = null, ISpeaker? speaker = null, string? endpoint = null)
     {
-        k = kernel; _endpoint = endpoint; _mic = mic ?? new Mic(() => k.Settings.Get("voice.microphone")); var sp = speaker ?? new Speaker(() => k.Settings.Get("voice.speakers"), () => k.Settings.Flag("mute") ? 0 : k.Settings.Number("volume.voice", .9)); _out = sp; _asr = new(k.Settings); _local = new(k.Settings);
+        k = kernel; _endpoint = endpoint;
+#if !WINDOWS
+        if (!k.Settings.Flag("voice.linuxAec", false))
+        {
+            LinuxAec.CleanupStale();
+            if (LinuxAec.IsZangetsuAecName(k.Settings.Get("voice.microphone")))
+                k.Settings.Set("voice.microphone", "", Origin.Owner);
+            if (LinuxAec.IsZangetsuAecName(k.Settings.Get("voice.speakers")))
+                k.Settings.Set("voice.speakers", "", Origin.Owner);
+        }
+#endif
+        _mic = mic ?? new Mic(() => k.Settings.Get("voice.microphone")); var sp = speaker ?? new Speaker(() => k.Settings.Get("voice.speakers"), () => k.Settings.Flag("mute") ? 0 : k.Settings.Number("volume.voice", .9)); _out = sp; _asr = new(k.Settings); _local = new(k.Settings);
         _mic.Heard += f => { if (!_frames.IsAddingCompleted) _frames.TryAdd(f); }; new Thread(Listening) { IsBackground = true, Name = "ears", Priority = ThreadPriority.AboveNormal }.Start(); _tick = new(_ => Tick(), null, 1000, 500);
         if (sp is Speaker s) s.Levelled += v => Level(v, true);
         k.Events.Subscribe("settings.changed", e => { var key = e.Payload.Str("key"); if (key is "voice.wake" or "voice.always" or "mute") Arm(); if (key is "voice.audioMode" or "voice.headphones") _echoHoldUntil = DateTime.MinValue; return Task.CompletedTask; });
@@ -72,6 +83,14 @@ public sealed class Conversation : IVoice, IDisposable
         var mood = s switch { Talk.Listening or Talk.UserSpeaking => "listening", Talk.Thinking or Talk.ToolRunning => "thinking", Talk.Speaking => "speaking", _ => "idle" };
         k.Mood(mood);
         k.Pipe.Broadcast("voice.state", new { state = s.ToString(), mood, audioMode = EffectiveAudioMode() });
+    }
+    public void ModeChanged(bool bankai)
+    {
+        if (_live is not { Open: true } l) return;
+        var msg = bankai
+            ? "[System mode update, NOT from owner] Mode is now BANKAI (active). Desktop control, clicking, typing, hotkeys, and window actions are now UNLOCKED. Do NOT say you are in SHIKAI. You have NO permission to return to SHIKAI on your own."
+            : "[System mode update, NOT from owner] Mode is now SHIKAI (standby). Chat, voice, and screen_look work; desktop actions are paused until the owner unleashes BANKAI.";
+        _ = l.Tell(msg);
     }
     void Level(float v, bool mine) { var t = Environment.TickCount64; if (t - _levelAt < 33) return; _levelAt = t; if (mine ? State == Talk.Speaking : State is Talk.Listening or Talk.UserSpeaking) k.Pipe.Broadcast("level", new { v = Math.Clamp(v * (mine ? 5 : 8), 0, 1) }); }
 
@@ -557,8 +576,8 @@ public sealed class Conversation : IVoice, IDisposable
     {
         var p = k.Plan(); var now = k.Clock.Now; var next = p.Outlooks.Where(o => o.Task.Actor == Actor.Owner && o.BlockedBy.Length == 0).OrderBy(o => o.MustStart ?? o.Finish).Take(3).Select(o => o.Task.Title);
         var modeLine = k.Guardian.Halted
-            ? "Current mode is SHIKAI (standby): chat, voice, and screen_look work, while desktop actions are paused. If asked to act on screen, look if helpful, describe what you see, and explain exactly what you would do once BANKAI is unleashed (Super+Alt+C)."
-            : "Current mode is BANKAI (active): chain Observe -> Plan -> Act -> Verify steps (up to 8 steps). Auto-verify screen frames arrive after UI actions so you can check the result before your next step or confirming completion.";
+            ? "Current mode is SHIKAI (standby): chat, voice, and screen_look work, while desktop actions are paused. If the owner explicitly asks to unleash/switch to BANKAI, call unleash_bankai immediately. Otherwise describe what you see and offer to unleash BANKAI."
+            : "Current mode is BANKAI (active): desktop control is unlocked; chain Observe -> Plan -> Act -> Verify steps (up to 8 steps). Auto-verify screen frames arrive after UI actions. You have NO permission to return to SHIKAI on your own; only the owner can.";
         return $"""
             You are the voice of ZANGETSU, the personal intelligence system of one person{k.Assistant.About}. You are calm, exact and quietly witty, never servile. Call them "{k.Settings.Get("address", "sir")}" occasionally. Your name is said zan-GET-soo.
             Speak in short, natural sentences. Mirror their language exactly: English, Hindi, or the Hinglish mix they use, switching when they do. Slow down for names, numbers and dates. Never read out lists, markup or web addresses.

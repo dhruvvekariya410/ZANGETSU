@@ -398,4 +398,38 @@ public class ServiceTests : IDisposable
         Assert.Equal("sig_123", tcs[0].GetProperty("extra_content").GetProperty("google").GetProperty("thought_signature").GetString());
         Assert.Equal("press_hotkey", tcs[1].GetProperty("function").GetProperty("name").GetString());
     }
+
+    [Fact] public async Task Bankai_command_is_one_way_and_autonomous_covers_window_and_tab_close_and_aec_filter_works()
+    {
+        Assert.Equal("bankai", Router.Read("bankai")?.Name);
+        Assert.Equal("bankai", Router.Read("unleash bankai")?.Name);
+        Assert.Equal("bankai", Router.Read("switch to bankai mode")?.Name);
+        Assert.Equal("bankai", Router.Read("go bankai")?.Name);
+        Assert.Null(Router.Read("switch to shikai"));
+        Assert.Null(Router.Read("go back to shikai"));
+
+        var unleashed = false;
+        k.UnleashBankai = (how, caller) => { unleashed = true; k.Guardian.Resume(Origin.Owner, caller, how); };
+        k.Guardian.EmergencyStop("test");
+        Assert.True(k.Guardian.Halted);
+
+        var tools = Tools.For(k, k.Assistant, "test", "en", new Run(), (_, _) => { }, _ => { });
+        Assert.Contains(tools, t => t.Name == "unleash_bankai");
+        Assert.DoesNotContain(tools, t => t.Name.Contains("shikai", StringComparison.OrdinalIgnoreCase));
+
+        var res = await tools.First(t => t.Name == "unleash_bankai").Run(Json.Element(new { }), default);
+        Assert.True(unleashed);
+        Assert.False(k.Guardian.Halted);
+        Assert.Contains("BANKAI", res);
+
+        k.Settings.Set("autonomy", "autonomous", Origin.Owner);
+        Assert.Equal(Verdict.Allow, k.Guardian.Evaluate(new("window.close", new { app = "Chrome" }, Origin.Model, "test", "Close Chrome", Tainted: true)).Verdict);
+        Assert.Equal(Verdict.Allow, k.Guardian.Evaluate(new("tab.close", new { host = "youtube.com" }, Origin.Model, "test", "Close tab", Tainted: true)).Verdict);
+
+#if !WINDOWS
+        Assert.True(Zangetsu.Voice.LinuxAec.IsZangetsuAecName("zangetsu_aec_src"));
+        Assert.True(Zangetsu.Voice.LinuxAec.IsZangetsuAecName("alsa_input.pci.echo-cancel"));
+        Assert.False(Zangetsu.Voice.LinuxAec.IsZangetsuAecName("alsa_input.pci-0000_00_1b.0.analog-stereo"));
+#endif
+    }
 }

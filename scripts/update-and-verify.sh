@@ -30,6 +30,15 @@ export DISPLAY="${DISPLAY:-:0}"
 log "=== ZANGETSU Update & Verify ($(date '+%F %T')) ==="
 log "Repo: $ROOT"
 log "Display: ${DISPLAY:-unset}  Session: ${XDG_SESSION_TYPE:-unset}"
+if command -v pactl >/dev/null 2>&1; then
+  AEC_CLEAN=0
+  while read -r mid mname margs; do
+    if [ "${mname:-}" = "module-echo-cancel" ] && { [ -z "${margs:-}" ] || printf '%s' "$margs" | grep -qi "zangetsu_aec"; }; then
+      pactl unload-module "$mid" >/dev/null 2>&1 && AEC_CLEAN=$((AEC_CLEAN + 1)) || true
+    fi
+  done < <(pactl list modules short 2>/dev/null || true)
+  [ "$AEC_CLEAN" -gt 0 ] && log "Cleaned up $AEC_CLEAN stale echo-cancel virtual mic module(s)."
+fi
 log ""
 
 # ---------------------------------------------------------------------------

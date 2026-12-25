@@ -513,7 +513,7 @@
         <div class="action-chip-bar" id="action-chip-bar"></div>
 
         <div class="reply-area" id="transcript">
-          <div class="msg muted">ZANGETSU is ready in <strong>SHIKAI</strong>. Ask anything, speak <em>“Zangetsu”</em>, or unleash <strong>BANKAI</strong> (<code class="mono">Super+Alt+C</code>) for desktop control.</div>
+          <div class="msg muted" id="welcome-msg">ZANGETSU is ready in <strong>SHIKAI</strong>. Ask anything, speak <em>“Zangetsu”</em>, or unleash <strong>BANKAI</strong> (<code class="mono">Super+Alt+C</code>) for desktop control.</div>
         </div>
 
         <div class="chips">
@@ -1782,6 +1782,12 @@
         : uiState.connected
           ? "SHIKAI · Standby"
           : "Reconnecting…";
+      const wm = $("welcome-msg");
+      if (wm) {
+        wm.innerHTML = isBankai
+          ? 'ZANGETSU is active in <strong>BANKAI</strong>. Full desktop control is unlocked — say anything or press double-<code class="mono">Esc</code> to return to <strong>SHIKAI</strong>.'
+          : 'ZANGETSU is ready in <strong>SHIKAI</strong>. Ask anything, say <em>“unleash Bankai”</em>, or press <code class="mono">Super+Alt+C</code> for desktop control.';
+      }
       setMood(uiState.mood);
       if (isBankai) {
         setBlade("bankai", triggerFx && changed);

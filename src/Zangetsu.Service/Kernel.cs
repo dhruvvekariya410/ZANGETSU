@@ -22,6 +22,8 @@ public interface IVoice
     void Release() { }
     /// <summary>Stops talking through it; the window stays.</summary>
     void Pause() { }
+    /// <summary>Notifies the live voice session immediately when SHIKAI/BANKAI mode changes.</summary>
+    void ModeChanged(bool bankai) { }
 }
 
 /// <summary>Everything that exists once. Each part can be tested alone; this only introduces them to each other.</summary>
@@ -84,6 +86,8 @@ public sealed class Kernel : IDisposable
     }
 
     public Action<string, object?>? PointerTap { get; set; }
+    /// <summary>One-way transition SHIKAI -> BANKAI on explicit owner command. Models have no reverse transition.</summary>
+    public Action<string, string>? UnleashBankai { get; set; }
 
     sealed class PipePointer(PipeServer pipe, Action<string, object?> tap) : IPointer
     {

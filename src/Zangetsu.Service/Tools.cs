@@ -16,7 +16,7 @@ public static class Tools
     public static bool Outside(string tool) => Strangers.Contains(tool);
     public static string Doing(string tool) => tool switch
     {
-        "web_read" => "Reading a page", "news_search" => "Checking the news", "look_up" => "Looking it up", "github_search" => "Searching GitHub", "app_open" => "Focusing / opening app", "page_open" => "Opening page", "press" => "Clicking target", "press_hotkey" => "Pressing shortcut", "type_text" => "Typing text", "screen_look" => "Checking screen", "scroll" => "Scrolling page", "plan_read" => "Checking plan", "task_add" or "task_set" => "Updating tasks",
+        "unleash_bankai" => "Unleashing BANKAI", "web_read" => "Reading a page", "news_search" => "Checking the news", "look_up" => "Looking it up", "github_search" => "Searching GitHub", "app_open" => "Focusing / opening app", "page_open" => "Opening page", "press" => "Clicking target", "press_hotkey" => "Pressing shortcut", "type_text" => "Typing text", "screen_look" => "Checking screen", "scroll" => "Scrolling page", "plan_read" => "Checking plan", "task_add" or "task_set" => "Updating tasks",
         "memory_search" => "Remembering", "memory_save" => "Saving note", "mail_search" or "mail_read" => "Reading mail", "mail_draft" => "Writing draft", "calendar_read" => "Checking calendar", "chat_search" or "chat_read" => "Searching chats", "show" => "Showing visual", "videos_latest" => "Checking channel", "media" => "Controlling media", "volume" => "Adjusting volume", "window" => "Managing window", "file_find" => "Finding file", "file_open" => "Opening file", "remind" => "Setting reminder", "weather" => "Checking weather", "video_plan" => "Planning video", _ => "Working on it",
     };
 
@@ -106,6 +106,14 @@ public static class Tools
         }
         var list = new List<Tool>
         {
+            new("unleash_bankai", "Switch ZANGETSU one-way from SHIKAI standby to BANKAI active mode when the owner explicitly asks (e.g. 'unleash bankai', 'go bankai', 'switch to bankai'). NEVER call unless the owner asked. You have NO tool to return to SHIKAI.", Obj(new { }), (_, _) =>
+            {
+                if (!k.Guardian.Halted) return Task.FromResult("BANKAI is already active.");
+                if (k.UnleashBankai != null) k.UnleashBankai("owner_command", "Tool.unleash_bankai");
+                else k.Guardian.Resume(Origin.Owner, "Tool.unleash_bankai", "owner_command");
+                run.Verified++;
+                return Task.FromResult("BANKAI is now active. You can now perform desktop actions.");
+            }),
             new("plan_read", "The owner's tasks, schedule, deadlines, problems and sponsorships right now.", Obj(new { }), (_, _) =>
             {
                 run.Private = true; var p = k.Plan(); var now = k.Clock.Now;

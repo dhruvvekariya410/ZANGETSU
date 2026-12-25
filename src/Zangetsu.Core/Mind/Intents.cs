@@ -83,7 +83,10 @@ public static class Router
 {
     const RegexOptions O = RegexOptions.IgnoreCase | RegexOptions.Compiled | RegexOptions.CultureInvariant;
     const string N = @"\d+|five|ten|fifteen|twenty|thirty|das|paanch|bees|दस|पांच|पाँच";
-    static readonly (string Name, Regex Rx)[] Rules = Daily.First.Concat(new (string, string)[]
+    static readonly (string Name, Regex Rx)[] Rules = new (string, string)[]
+    {
+        ("bankai", @"^(?:please )?(?:(?:unleash|activate|enable|enter|switch to|turn on|go to|go) )?(?:bankai|tensa zangetsu)(?: mode)?(?: on| karo| please)?[.!]*$"),
+    }.Concat(Daily.First).Concat(new (string, string)[]
     {
         ("settings.open", @"^(open |show |go to )?(your |zangetsu('s)? |zangetsu('s)? |the )?(settings|preferences|options|control cent(er|re))( kholo| khol do)?[.!]*$|^(सेटिंग्स?|सेटिंग) (खोलो|खोल दो)[.!]*$"),
         ("stop", @"^(stop[.,]? stop.{0,12}|stop talking|stop|stop it|stop everything|abort|freeze|ruko|ruk jao|ruk ja|bas|bas karo|रुको|रुक जाओ|बस|बस करो)[.!]*$"),

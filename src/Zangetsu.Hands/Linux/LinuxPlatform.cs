@@ -152,6 +152,13 @@ public static class Desk
 
     public static nint LastExternalHandle { get { lock (_focusGate) return _lastExternalHandle; } }
 
+    public static bool IsMinimized(nint h)
+    {
+        if (h == 0 || !PlatformInfo.IsX11 || !PlatformInfo.HasTool("xprop")) return false;
+        var (code, output, _) = PlatformInfo.Run("xprop", ["-id", h.ToString(), "_NET_WM_STATE"], 1000);
+        return code == 0 && output.Contains("_NET_WM_STATE_HIDDEN", StringComparison.Ordinal);
+    }
+
     public static bool IsPointInOwnWindow(int x, int y)
     {
         if (!PlatformInfo.IsX11 || !PlatformInfo.HasTool("wmctrl")) return false;
@@ -167,6 +174,8 @@ public static class Desk
             var title = parts[8].Trim();
             var w = new Win32Window((nint)id, title, cls, ProcExe(pid), pid, false);
             if (!IsOwn(w)) continue;
+            // A minimized or hidden ZANGETSU window never blocks clicks on apps behind it.
+            if (IsMinimized((nint)id)) continue;
             if (x >= wx && x <= wx + ww && y >= wy && y <= wy + wh) return true;
         }
         return false;
@@ -187,7 +196,7 @@ public static class Desk
             var title = parts[4].Trim();
             var exe = ProcExe(pid);
             var app = cls.Equals("Zangetsu", StringComparison.OrdinalIgnoreCase) ? "Zangetsu" : cls;
-            list.Add(new((nint)id, title, app, exe, pid, false));
+            list.Add(new((nint)id, title, app, exe, pid, IsMinimized((nint)id)));
         }
         return list;
     }

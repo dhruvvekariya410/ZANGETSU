@@ -2,121 +2,87 @@
 
 # ZANGETSU
 
-**A personal AI assistant for Windows that you talk to or type to**
+**An autonomous personal AI assistant with real-time voice, live screen vision, 3D sword cockpit, and desktop control**
 
-[![Release](https://img.shields.io/github/v/release/techgptoffical/ZANGETSU)](https://github.com/techgptoffical/ITACHI/releases/latest)
-[![Build](https://github.com/techgptoffical/ITACHI/actions/workflows/build.yml/badge.svg)](https://github.com/techgptoffical/ITACHI/actions/workflows/build.yml)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
+![Linux X11 (Zorin OS)](https://img.shields.io/badge/Linux-Zorin%20OS%20(X11)-15A6F0)
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4)
 ![.NET 10](https://img.shields.io/badge/.NET-10-512BD4)
 
-### [Download the installer](https://github.com/techgptoffical/ITACHI/releases/latest)
-
-![The ZANGETSU cockpit, with demo data](docs/images/cockpit.jpg)
+![ZANGETSU — BANKAI (Tensa Zangetsu) Active Cockpit](docs/images/zangetsu-bankai.png)
 
 </div>
 
-ZANGETSU plans your day, remembers what you tell it, explains things with pictures, finds and opens files and apps, can press buttons for you, and shows it all in a glass cockpit over your desktop.
+**ZANGETSU** is a lightweight desktop AI assistant built with **.NET 10** and **Python GTK3/WebKit2GTK** (Linux X11 / Zorin OS) with Windows support. It combines real-time native-audio voice (Gemini Live), screen understanding (fast JPEG Vision + AT-SPI accessibility), multi-step desktop control, persistent memory, creator planning, and a fluid Material-3 dark cockpit featuring interactive 3D `.glb` swords.
 
-**Contents:** [What it does](#what-it-does) · [Install](#install) · [Give it an AI](#give-it-an-ai) · [Use it](#use-it) · [Privacy](#privacy) · [Build it yourself](#build-it-yourself) · [Known limits](#known-limits) · [Contributing](#contributing) · [Licence](#licence)
+## Cockpit Modes
 
-It is free and open source. You bring your own AI: an online service with your own key, or a model that runs on your graphics card.
-
-> This is an early version made by one person with the help of AI. Expect rough edges.
-
-## What it does
-
-- **Talk or type** in English, Hindi or Hinglish. It can answer to its name, or stay silent until you press a key.
-- **Plans your day** around deadlines, and reminds you.
-- **Researches and explains** with sources, pictures and a guided tour.
-- **Works your PC**: opens apps and files, controls media, and presses buttons in other windows when you ask.
-- **Asks first** before anything that can't be undone, keeps a record of every action, and has an emergency stop.
-- **Your choice of AI**: Gemini, ChatGPT, Claude, OpenRouter, Groq, any server that speaks the OpenAI format, or a model on your own graphics card.
-
-| Research with its sources | Deep focus, the original eye |
-|---|---|
-| ![Research window, with demo data](docs/images/research.jpg) | ![Deep focus in gold, with demo data](docs/images/deep-focus.jpg) |
-
-## Install
-
-1. Download `ZANGETSU-Setup-0.9.0.exe` from the [latest release](https://github.com/techgptoffical/ITACHI/releases/latest) and run it. It needs 64-bit Windows 11, or Windows 10 version 2004 or newer, about 300 MB, and no administrator rights.
-2. Windows may say **"Windows protected your PC"**, because the installer isn't signed with a paid certificate. Compare the file's SHA-256 with the one in `SHA256.txt` on the same page, then choose *More info*, *Run anyway*. If they differ, don't run it.
-
-   ```powershell
-   Get-FileHash .\ZANGETSU-Setup-0.9.0.exe
-   ```
-3. ZANGETSU opens, and its first page asks for an AI key.
-
-   ![The first page of the settings](docs/images/first-steps.jpg)
-
-To remove it: Windows Settings, Apps, ZANGETSU. Your data is kept unless you tick the box.
-
-## Give it an AI
-
-You need one of these. All are set under **Settings, AI**; type `settings` to ZANGETSU to open it.
-
-| Service | Where to get a key | Cost |
+| Sealed · Ep. 1 | SHIKAI · Zangetsu (Standby) | BANKAI · Tensa Zangetsu (Active) |
 |---|---|---|
-| Google Gemini | https://aistudio.google.com/apikey | has a free tier; also gives ZANGETSU its natural voice |
-| OpenAI (ChatGPT) | https://platform.openai.com/api-keys | paid by use |
-| Anthropic (Claude) | https://platform.claude.com/settings/keys | paid by use |
-| OpenRouter | https://openrouter.ai/settings/keys | some models are free |
-| Groq | https://console.groq.com/keys | has a free tier |
-| Another address | anything that speaks the OpenAI format, such as Ollama or LM Studio | your own |
+| ![ZANGETSU Sealed Mode](docs/images/zangetsu-sealed.png) | ![ZANGETSU SHIKAI Mode](docs/images/zangetsu-shikai.png) | ![ZANGETSU BANKAI Mode](docs/images/zangetsu-bankai.png) |
 
-Paste the key and press Enter. ZANGETSU checks it, picks a model, and you can choose another one. Keys are encrypted for your Windows account and are sent only to the service they belong to. **Never show a key in a video or a screenshot, and never put one in the source code.**
+- **SHIKAI (Standby — Safe Start):** Chat, real-time voice, screen viewing, memory, tasks, and reminders stay active while clicks, typing, hotkeys, and window actions remain paused.
+- **BANKAI (Active):** Full Observe → Plan → Act → Verify loop (up to 8 chained steps) with AT-SPI control lookup, normalized `[y, x]` vision clicking, shortcut-first desktop control, and safety guards (password managers/fields, own-window exclusion, `ctrl+alt` / ZANGETSU hotkey block, approval on terminal/chat/mail Enter, and double-`Esc` kill switch).
+- **One-way Voice Activation:** You can say *"Unleash Bankai"* (or *"Go Bankai"*) to activate `BANKAI` directly, while ZANGETSU can never return to `SHIKAI` on its own.
 
-Without the internet: **Settings, Offline** downloads a voice, speech recognition and an AI model. The last two need an NVIDIA card and the free [Microsoft Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe); that page tells you if yours is missing.
+## What's New on `zorin-fix`
 
-## Use it
+- **Fluid Material-3 2-Column Cockpit:** 1:1 square 3D sword showcase on the left (`Sealed | Shikai | Bankai`), full-height chat & live voice stream on the right, and a slide-over **Tools** drawer for tasks, memory, AI keys, action ledger, and desktop settings.
+- **3D `.glb` Swords + Retreat Sword (`Ctrl+B`):** Animated existing cloth/chain shaders with zero duplicate meshes, plus 1-click **Retreat Sword** to collapse the sword panel to `0px` and pause WebGL rendering (~0% idle GPU).
+- **Smart Voice & Audio Pipeline:**
+  - Gemini Live native-audio with ordered send queue (`Channel<JsonNode>`), 1.4 s pre-roll buffer, 18 s follow-up window, and 10 s turn-stall watchdog with telemetry in `/tmp/zangetsu-perf.log`.
+  - 1-click **Earphones / Speaker** toggle: full-duplex hot mic in Earphones mode, strict half-duplex gate with 280 ms acoustic tail in Speaker mode, and automatic cleanup of stale `module-echo-cancel` virtual mics.
+- **Fast Real Screen Vision + AT-SPI:** Persistent warm Python vision helper (`scripts/zangetsu-vision.py`) delivering JPEG captures in ~60 ms, normalized AT-SPI app matching (Chrome, Brave, VS Code, Terminal, Files), Gemini `thought_signature` preservation for multi-step tool calls, and `realtimeInput.video` streaming.
+- **Minimized-Window Awareness & Clean Shutdown:** Minimized ZANGETSU windows never block clicks on apps behind them (like Spotify or Chrome), and closing the window stops `ZangetsuCore` and helpers cleanly while minimizing keeps voice alive.
+- **Autonomous (Pre-Authorized) Mode:** Routine screen clicks, typing, shortcuts, and tab/window actions execute smoothly in `BANKAI` while preserving critical safety walls.
 
-| Press | To |
-|---|---|
-| `Ctrl+Alt+V` | talk; press again to stop |
-| `Ctrl+Alt+Space` | type (`Ctrl+Alt+I` if another program uses that) |
-| `Ctrl+Alt+H` | open or close the cockpit |
-| `Ctrl+Alt+X` | dismiss everything and stop speaking |
-| `Ctrl+Alt+Y` / `N` | yes or no when it asks for permission |
-| `Ctrl+Alt+End` | emergency stop, until you type `resume` |
-
-Things to try: "what's my plan today", "add a task: edit the video by Friday", "explain black holes visually", "open Notepad", "find my invoice", "remember that I film on Sundays". English, Hindi and Hinglish work.
-
-## Privacy
-
-Your memory, tasks and keys stay on your PC, in `%LOCALAPPDATA%\Zangetsu`. What you ask goes to the AI service you chose. Mail, memory and earlier chats are kept from an online AI unless you allow it. There is no account and no tracking. The full list is in [docs/SECURITY.md](docs/SECURITY.md).
-
-## Build it yourself
-
-You need Windows 10 or 11, the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and [Git for Windows](https://git-scm.com/download/win). In Git Bash:
+## Quick Install & Update (Zorin OS / Ubuntu X11)
 
 ```bash
-git clone https://github.com/techgptoffical/ITACHI.git
-cd ZANGETSU
-bash scripts/get-models.sh small   # three small voice models, about 20 MB
-./run.sh                           # builds and starts ZANGETSU
-./test.sh                          # runs the tests
+git clone -b zorin-fix https://github.com/dhruvvekariya410/ZANGETSU.git ~/ZANGETSU
+cd ~/ZANGETSU && ./scripts/update-and-verify.sh && zangetsu
 ```
 
-A copy built this way keeps its data in its own `data` folder. To make the installer, in PowerShell 7:
+To update an existing installation:
 
-```powershell
-./scripts/package.ps1
+```bash
+pkill -f "[Z]angetsuCore" || true
+pkill -f "[z]angetsu-cli ui" || true
+pkill -f "[z]angetsu-app.py" || true
+pkill -f "[z]angetsu-killswitch.py" || true
+cd ~/ZANGETSU && ./scripts/update-and-verify.sh && zangetsu
 ```
 
-How it is put together: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Connecting Google, GitHub or a phone: [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
+## Global Hotkeys (Linux X11)
 
-## Known limits
+| Shortcut | Action |
+|---|---|
+| `Super+Alt+O` | Open / focus ZANGETSU (preserves current mode) |
+| `Super+Alt+Z` | Start listening |
+| `Super+Alt+C` | Toggle `SHIKAI` ↔ `BANKAI` |
+| `Super+Alt+X` | Look at screen |
+| `Ctrl+B` (in-app) | Retreat / Summon 3D sword |
+| Double-tap `Esc` | Emergency stop (returns to `SHIKAI`) |
 
-- Developed and tested on one Windows 11 PC. Windows 10 is supported by the code but has not been tested on a real one yet; reports are welcome.
-- The offline AI and hearing need an NVIDIA card. AMD and Intel cards aren't supported for those.
-- The small and medium offline models are offered but have had no real testing; the large one has.
-- Pressing buttons in other apps works best in ordinary Windows apps and sometimes misses.
-- FFmpeg is needed for cutting silence and making subtitles, and isn't included.
+## Supported AI Providers
 
-## Contributing
+Configure in **Tools → AI & Keys** (keys stay encrypted locally):
+- **Google Gemini** (chat, vision, and Gemini Live real-time voice — free tier available)
+- **OpenAI**, **Anthropic (Claude)**, **OpenRouter**, **Groq**, or any OpenAI-compatible local/custom endpoint
 
-Bug reports, ideas and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md). Report a security problem [privately](.github/SECURITY.md), not in an issue. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+## Privacy & Safety
+
+Your memory, tasks, ledger, and keys stay on your machine. Every action passes through `Guardian` and is recorded in a hash-chained action ledger. Password managers, password fields, `ctrl+alt` system combinations, and ZANGETSU's own visible window are always protected.
+
+## Build & Test
+
+```bash
+./run.sh --build-only
+dotnet test tests/Zangetsu.Tests/Zangetsu.Tests.csproj
+```
+
+More docs: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/SECURITY.md](docs/SECURITY.md) · [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md)
 
 ## Licence
 
-The code is under the [MIT licence](LICENSE). Other people's work inside it is listed in [docs/THIRD_PARTY_LICENSES.md](docs/THIRD_PARTY_LICENSES.md). The name and the eye design refer to an existing character and are **not** covered by the MIT licence; read [NOTICE.md](NOTICE.md) before you reuse them. An original eye design, which the MIT licence does cover, can be chosen in Settings under Behaviour.
+MIT — see [LICENSE](LICENSE) and [docs/THIRD_PARTY_LICENSES.md](docs/THIRD_PARTY_LICENSES.md).

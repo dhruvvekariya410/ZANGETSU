@@ -111,6 +111,7 @@ public sealed class Host : IDisposable
         HandsService.PointerInFlightChanged = (active, tx, ty) => _killSwitch?.SetPointerInFlight(active, tx, ty);
         k.PointerTap = (name, payload) => _pointer?.Send(name, payload);
 #endif
+        k.UnleashBankai = (how, caller) => ResumeNow(how, caller);
         // Start in SHIKAI standby (halted mode) so nothing acts until the owner unleashes BANKAI.
         if (Environment.GetEnvironmentVariable("ZANGETSU_START_ACTIVE") != "1")
             k.Guardian.EmergencyStop("startup", "Host.ctor");
@@ -189,6 +190,7 @@ public sealed class Host : IDisposable
         _pointer?.Send("pointer.mode", new { bankai = false });
         _pointer?.Send("pointer.clear", new { now = true });
 #endif
+        k.Voice?.ModeChanged(false);
         k.Pipe.Broadcast("halted", new { halted = true, mode = "shikai", caller, reason = how }); k.Pipe.Broadcast("clear"); k.Pipe.Broadcast("pointer.clear", new { now = true }); k.Pipe.Broadcast("sound", new { name = "dismiss" });
         k.Show(new("notice", [new Notice("SHIKAI standby active (halted mode). Actions are paused. Press Super+Alt+C or click the mode switch to unleash BANKAI.", "normal")], null, 12));
     }
@@ -200,6 +202,7 @@ public sealed class Host : IDisposable
         _pointer?.Send("pointer.mode", new { bankai = true });
         if (Environment.GetEnvironmentVariable("ZANGETSU_NO_KEYS") == null) _killSwitch?.Arm();
 #endif
+        k.Voice?.ModeChanged(true);
         k.Pipe.Broadcast("halted", new { halted = false, mode = "bankai", caller, reason = how }); k.Pipe.Broadcast("sound", new { name = "done" });
         k.Show(new("notice", [new Notice("BANKAI — Tensa Zangetsu unleashed! Full active mode is ON.", "good")], null, 6));
     }

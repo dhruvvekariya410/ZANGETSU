@@ -110,10 +110,10 @@ public sealed class GuardianService(Db db, EventLog events, Settings settings, I
         if (cap.Confirm) return new(Verdict.Ask, "This interrupts everything you have open, so I always check first.");
         // Set by code that compared the request with the owner's own words, never by a model. It covers one ordinary press, not anything weighty.
         if (r.Named && cap.Id is ("input.act" or "window.close" or "tab.close") && r.Origin == Origin.Model && Mode != Autonomy.Observer) return new(Verdict.Allow, "You asked for this in your own words.");
-        // In Autonomous (pre-authorized) mode inside BANKAI, allow routine clicks/typing/shortcuts even after screen_look
+        // In Autonomous (pre-authorized) mode inside BANKAI, allow routine clicks/typing/shortcuts/window actions even after screen_look
         // marks the turn tainted. ForceAsk (Enter in chat/mail/terminal, newlines, Send/Pay/Delete buttons),
         // Irreversible/Confirm actions, OwnerOnly, External origin, never-grants, and password/own-window guards still apply.
-        if (Mode == Autonomy.Autonomous && !_halted && cap.Id is "input.act" && r.Origin == Origin.Model)
+        if (Mode == Autonomy.Autonomous && !_halted && cap.Id is ("input.act" or "window.close" or "tab.close") && r.Origin == Origin.Model)
             return new(Verdict.Allow, "Pre-authorized (Autonomous) mode allows desktop actions in BANKAI.");
         // Once outside content has shaped the plan, standing permission isn't enough.
         if (r.Tainted && cap.Risk == Risk.Consequential) return new(Verdict.Ask, "This follows from something I read, so please check it first.");
