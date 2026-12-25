@@ -874,6 +874,7 @@
           </div>
           <div class="row">
             <label class="sw"><input type="checkbox" id="chk-reduced-motion" /> Reduced motion</label>
+            <label class="sw" title="OFF by default: closing the window stops ZANGETSU completely. Minimizing always keeps background voice active."><input type="checkbox" id="chk-keep-bg" /> Keep running after close</label>
             <label class="sw"><input type="checkbox" id="chk-ui-sound" checked /> Transformation &amp; UI sound FX</label>
           </div>
         </div>
@@ -917,7 +918,10 @@
         <span class="badge" id="plat-badge">linux</span>
         <span class="badge mono" id="ram-label">-- MB</span>
       </div>
-      <span class="muted mono" id="audio-detect-note">audio: auto</span>
+      <div class="row" style="gap:10px;">
+        <span class="muted mono" id="audio-detect-note">audio: auto</span>
+        <button id="btn-quit-app" class="danger" style="padding:4px 12px;font-size:11px;" title="Stop ZANGETSU completely (frees RAM, CPU, and mic)">Quit</button>
+      </div>
     </div>
   </aside>
   <div class="toast" id="toast"></div>
@@ -2074,6 +2078,7 @@
         if (typeof applySwordRetreated === "function") applySwordRetreated(retreated, false);
         uiState.reducedMotion = settings["motion.reduced"] === "true";
         $("chk-reduced-motion").checked = uiState.reducedMotion;
+        if ($("chk-keep-bg")) $("chk-keep-bg").checked = settings["ui.keepBackground"] === "true";
         $("app").classList.toggle("no-motion", uiState.reducedMotion);
 
         $("sel-provider").innerHTML = (ai.providers || []).map(p => `<option value="${esc(p.id)}" ${p.id === ai.chosen ? "selected" : ""}>${esc(p.name)}${p.key ? " ✓" : ""}</option>`).join("");
@@ -2433,6 +2438,19 @@
       dr.setAttribute("aria-hidden", open ? "false" : "true");
       if (open) { refreshStatus(); loadSettingsAndAi(); }
     }
+    $("btn-quit-app")?.addEventListener("click", async () => {
+      try {
+        await api("quit");
+        toast("ZANGETSU is shutting down…");
+        setTimeout(() => window.close(), 350);
+      } catch (e) { toast(e.message, true); }
+    });
+    $("chk-keep-bg")?.addEventListener("change", async e => {
+      try {
+        await api("settings.set", { key: "ui.keepBackground", value: e.target.checked ? "true" : "false" });
+        toast(e.target.checked ? "ZANGETSU will stay running after closing the window." : "Closing the window will stop ZANGETSU completely.");
+      } catch (err) { toast(err.message, true); }
+    });
     $("btn-tools")?.addEventListener("click", () => setDrawerOpen(!$("tools-drawer")?.classList.contains("open")));
     $("btn-close-drawer")?.addEventListener("click", () => setDrawerOpen(false));
     $("drawer-backdrop")?.addEventListener("click", () => setDrawerOpen(false));

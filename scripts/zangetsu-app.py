@@ -99,6 +99,50 @@ def register_own_pid():
             pass
 
 
+def keep_background_enabled() -> bool:
+    if os.environ.get("ZANGETSU_KEEP_BACKGROUND") == "1":
+        return True
+    cli = ROOT / "dist" / "app" / "zangetsu-cli"
+    if not cli.exists():
+        return False
+    try:
+        out = subprocess.check_output([str(cli), "settings"], cwd=ROOT, stderr=subprocess.DEVNULL, text=True, timeout=2.0)
+        import json
+        d = json.loads(out)
+        return str(d.get("ui.keepBackground", "false")).lower() == "true"
+    except Exception:
+        return False
+
+
+def shutdown_all(bridge_proc) -> None:
+    """Cleanly stop ZangetsuCore, zangetsu-cli ui, and all child helpers when the app window is closed."""
+    cli = ROOT / "dist" / "app" / "zangetsu-cli"
+    if cli.exists():
+        try:
+            subprocess.run([str(cli), "quit"], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3.0, check=False)
+        except Exception:
+            pass
+    if bridge_proc is not None and bridge_proc.poll() is None:
+        deadline = time.time() + 1.5
+        while time.time() < deadline and bridge_proc.poll() is None:
+            time.sleep(0.1)
+        if bridge_proc.poll() is None:
+            try:
+                os.killpg(os.getpgid(bridge_proc.pid), signal.SIGTERM)
+            except Exception:
+                try:
+                    bridge_proc.terminate()
+                except Exception:
+                    pass
+            try:
+                bridge_proc.wait(timeout=1.5)
+            except Exception:
+                try:
+                    os.killpg(os.getpgid(bridge_proc.pid), signal.SIGKILL)
+                except Exception:
+                    pass
+
+
 def main() -> int:
     if os.environ.get("ZANGETSU_NO_FOCUS_EXISTING") != "1" and focus_existing():
         return 0
@@ -114,10 +158,10 @@ def main() -> int:
         print(f"NATIVE_WEBKIT_UNAVAILABLE: {exc}", file=sys.stderr)
         return 3
 
-    ensure_bridge()
+    bridge_proc = ensure_bridge()
     register_own_pid()
 
-    # Keep Ctrl+C working cleanly from a terminal.
+    # Keep Ctrl+C working cleanly from a terminal, and shut down cleanly on SIGTERM.
     signal.signal(signal.SIGINT, signal.SIG_DFL)
 
     win = Gtk.Window(title="ZANGETSU")
@@ -172,14 +216,32 @@ def main() -> int:
     try:
         from gi.repository import Gdk
         bg = Gdk.RGBA()
-        bg.parse("#0a0c0f")
+        bg.parse("#0a0d13")
         view.set_background_color(bg)
     except Exception:
         pass
 
+    closed_cleanly = {"done": False}
+
+    def on_destroy(*_args):
+        if closed_cleanly["done"]:
+            return
+        closed_cleanly["done"] = True
+        # Minimizing never triggers "destroy", so background voice keeps running while minimized.
+        # Closing the window stops ZangetsuCore + bridge + helpers unless ui.keepBackground is true.
+        if not keep_background_enabled():
+            shutdown_all(bridge_proc)
+        Gtk.main_quit()
+
+    def on_term(*_args):
+        shutdown_all(bridge_proc)
+        Gtk.main_quit()
+
+    signal.signal(signal.SIGTERM, on_term)
+
     view.load_uri(URL)
     win.add(view)
-    win.connect("destroy", Gtk.main_quit)
+    win.connect("destroy", on_destroy)
     win.show_all()
     Gtk.main()
     return 0

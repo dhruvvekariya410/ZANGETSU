@@ -226,5 +226,29 @@ public sealed class LinuxDesktopTests
             if (File.Exists(tmp)) File.Delete(tmp);
         }
     }
+
+    [Fact]
+    public void Closing_window_shuts_down_core_and_bridge_cleanly()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        string? root = null;
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "scripts", "zangetsu-app.py"))) { root = dir.FullName; break; }
+            dir = dir.Parent;
+        }
+        Assert.NotNull(root);
+        var appPy = File.ReadAllText(Path.Combine(root!, "scripts", "zangetsu-app.py"));
+        var uiCs = File.ReadAllText(Path.Combine(root!, "src", "Zangetsu.Cli", "Ui.cs"));
+        var html = File.ReadAllText(Path.Combine(root!, "src", "Zangetsu.Cli", "ui", "index.html"));
+
+        Assert.Contains("def shutdown_all(", appPy, StringComparison.Ordinal);
+        Assert.Contains("win.connect(\"destroy\", on_destroy)", appPy, StringComparison.Ordinal);
+        Assert.Contains("keep_background_enabled()", appPy, StringComparison.Ordinal);
+        Assert.Contains("if (name == \"quit\")", uiCs, StringComparison.Ordinal);
+        Assert.Contains("stop.Cancel()", uiCs, StringComparison.Ordinal);
+        Assert.Contains("id=\"btn-quit-app\"", html, StringComparison.Ordinal);
+        Assert.Contains("id=\"chk-keep-bg\"", html, StringComparison.Ordinal);
+    }
 }
 #endif

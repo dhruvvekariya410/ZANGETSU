@@ -128,6 +128,7 @@ static class UiServer
             else if (name == "guide.rest") LastGuideAtJson = null;
             else if (name == "halted" && el.Bool("halted") is { } h) LastHalted = h ? 1 : 0;
             BroadcastSse(name, el);
+            if (name == "quit") _ = Task.Delay(300).ContinueWith(_ => { try { stop.Cancel(); } catch (ObjectDisposedException) { } });
         };
         pipe.Connected += ok => BroadcastSse("core.link", Json.Element(new { connected = ok }));
         _ = Task.Run(() => pipe.Stay());
