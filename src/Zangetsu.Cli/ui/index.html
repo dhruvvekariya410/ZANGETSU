@@ -154,8 +154,8 @@
 
     /* Left 1:1 Square Sword Compartment */
     .sword-col {
-      flex: 0 0 clamp(270px, 31vw, 356px);
-      display: flex; flex-direction: column; gap: 10px;
+      flex: 0 0 clamp(280px, 32vw, 376px);
+      display: flex; flex-direction: column; justify-content: center; gap: 10px;
       min-width: 0; min-height: 0;
       opacity: 1; transform: translate3d(0,0,0);
       transition: flex-basis 0.36s var(--ease), width 0.36s var(--ease), opacity 0.28s var(--ease), transform 0.36s var(--ease), margin 0.36s var(--ease);
@@ -414,6 +414,7 @@
       padding: 10px 16px; border-radius: 16px; background: #151C28; border: 1px solid var(--border-strong);
       font-size: 12.5px; display: none; box-shadow: 0 12px 32px rgba(0,0,0,.5);
     }
+    .tools-drawer.open ~ .toast { bottom: 56px; right: 24px; }
     .toast.show { display: block; }
     .toast.err { border-color: rgba(239,68,68,.65); color: #FCA5A5; }
     .note-box { padding: 10px 12px; border-radius: 14px; border: 1px solid rgba(245,184,92,.35); background: rgba(245,184,92,.06); font-size: 12px; color: #F6D59A; }
