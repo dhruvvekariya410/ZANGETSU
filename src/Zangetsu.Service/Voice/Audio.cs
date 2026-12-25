@@ -218,6 +218,63 @@ public static class LinuxAec
     }
 }
 
+/// <summary>Auto-detects wired/BT earphones vs laptop speakers via PulseAudio/PipeWire Active Port.</summary>
+public static class LinuxAudioMode
+{
+    static DateTime _checkedAt;
+    static string _detected = "speaker";
+    static readonly Lock Gate = new();
+
+    public static string ParseActivePort(string pactlSinksOutput)
+    {
+        if (string.IsNullOrWhiteSpace(pactlSinksOutput)) return "speaker";
+        var inRunning = false;
+        string? runningPort = null;
+        string? firstPort = null;
+        foreach (var raw in pactlSinksOutput.Split('\n'))
+        {
+            var line = raw.Trim();
+            if (line.StartsWith("Sink #", StringComparison.Ordinal)) { inRunning = false; continue; }
+            if (line.StartsWith("State:", StringComparison.Ordinal)) inRunning = line.Contains("RUNNING", StringComparison.OrdinalIgnoreCase);
+            if (line.StartsWith("Active Port:", StringComparison.Ordinal))
+            {
+                var port = line["Active Port:".Length..].Trim();
+                firstPort ??= port;
+                if (inRunning) runningPort = port;
+            }
+        }
+        var active = runningPort ?? firstPort ?? "";
+        return active.Contains("headphone", StringComparison.OrdinalIgnoreCase)
+            || active.Contains("headset", StringComparison.OrdinalIgnoreCase)
+            || active.Contains("earbud", StringComparison.OrdinalIgnoreCase)
+            || active.Contains("handsfree", StringComparison.OrdinalIgnoreCase)
+            || active.Contains("a2dp", StringComparison.OrdinalIgnoreCase)
+            ? "earphones"
+            : "speaker";
+    }
+
+    public static string Detect(bool force = false)
+    {
+        lock (Gate)
+        {
+            if (!force && (DateTime.UtcNow - _checkedAt).TotalSeconds < 4) return _detected;
+            _checkedAt = DateTime.UtcNow;
+            if (!Zangetsu.Hands.PlatformInfo.HasTool("pactl")) return _detected = "speaker";
+            var (code, text, _) = Zangetsu.Hands.PlatformInfo.Run("pactl", ["list", "sinks"], 1500);
+            _detected = code == 0 ? ParseActivePort(text) : "speaker";
+            return _detected;
+        }
+    }
+
+    public static string Effective(Zangetsu.Core.Store.Settings settings)
+    {
+        var pref = (settings.Get("voice.audioMode", "auto") ?? "auto").Trim().ToLowerInvariant();
+        if (pref is "earphones" or "headphones") return "earphones";
+        if (pref == "speaker") return "speaker";
+        return settings.Flag("voice.headphones") ? "earphones" : Detect();
+    }
+}
+
 /// <summary>Linux microphone capture at 16 kHz mono s16le using pw-cat (PipeWire) or parec (PulseAudio).</summary>
 public sealed class Mic(Func<string?> device) : IMic
 {

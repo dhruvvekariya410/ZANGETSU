@@ -214,4 +214,79 @@ public class ServiceTests : IDisposable
             if (File.Exists(tmp)) File.Delete(tmp);
         }
     }
+
+    [Fact] public void Voice_telemetry_preroll_wake_replies_and_audio_mode_detection_work()
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), $"zangetsu-vperf-test-{Guid.NewGuid():n}.log");
+        var prev = PerfLog.PathName;
+        PerfLog.PathName = tmp;
+        try
+        {
+            PerfLog.RecordVoice("gemini-live", 18.2, 412.5, 95.0, 1240.3, 1);
+            var text = File.ReadAllText(tmp);
+            Assert.Contains("intent=live_voice", text);
+            Assert.Contains("wake_ms=18.2", text);
+            Assert.Contains("first_audio_ms=412.5", text);
+            Assert.Contains("tool_ms=95.0", text);
+            Assert.Contains("total_ms=1240.3", text);
+            Assert.Contains("recoveries=1", text);
+        }
+        finally
+        {
+            PerfLog.PathName = prev;
+            if (File.Exists(tmp)) File.Delete(tmp);
+        }
+
+        // Pre-roll ring buffer covers 1.2 - 1.5 s at 32 ms per frame.
+        var preRollSec = Zangetsu.Voice.Conversation.PreRollFrames * 0.032;
+        Assert.InRange(preRollSec, 1.2, 1.5);
+
+        // Warm wake replies vary instead of repeating one robotic string.
+        var seen = Enumerable.Range(0, 5).Select(_ => Zangetsu.Voice.Conversation.NextWakeReply()).Distinct().ToList();
+        Assert.True(seen.Count >= 3);
+
+#if !WINDOWS
+        const string headphonesOutput = """
+            Sink #1
+            	State: SUSPENDED
+            	Active Port: analog-output-speaker
+            Sink #2
+            	State: RUNNING
+            	Active Port: analog-output-headphones
+            """;
+        const string speakersOutput = """
+            Sink #1
+            	State: RUNNING
+            	Active Port: analog-output-speaker
+            """;
+        Assert.Equal("earphones", Zangetsu.Voice.LinuxAudioMode.ParseActivePort(headphonesOutput));
+        Assert.Equal("speaker", Zangetsu.Voice.LinuxAudioMode.ParseActivePort(speakersOutput));
+#endif
+    }
+
+    [Fact] public void Voice_watchdog_recovers_stalled_thinking_turn_and_logs_telemetry()
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), $"zangetsu-watchdog-test-{Guid.NewGuid():n}.log");
+        var prev = PerfLog.PathName;
+        PerfLog.PathName = tmp;
+        using var voice = new Zangetsu.Voice.Conversation(k);
+        try
+        {
+            var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            typeof(Zangetsu.Voice.Conversation).GetProperty("State")!.SetValue(voice, Zangetsu.Voice.Talk.Thinking);
+            typeof(Zangetsu.Voice.Conversation).GetField("_lastLiveActivityAt", flags)!.SetValue(voice, DateTime.UtcNow.AddSeconds(-15));
+            typeof(Zangetsu.Voice.Conversation).GetField("_turnStartedAt", flags)!.SetValue(voice, DateTime.UtcNow.AddSeconds(-15));
+
+            var recovered = voice.CheckWatchdog(DateTime.UtcNow, 10.0);
+            Assert.True(recovered);
+            Assert.Equal(Zangetsu.Voice.Talk.Listening, voice.State);
+            Assert.Equal(1, voice.LiveRecoveries);
+            Assert.Contains("recoveries=1", File.ReadAllText(tmp));
+        }
+        finally
+        {
+            PerfLog.PathName = prev;
+            if (File.Exists(tmp)) File.Delete(tmp);
+        }
+    }
 }

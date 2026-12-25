@@ -21,7 +21,7 @@ public sealed class LiveSession(Secrets secrets, Settings settings, Usage usage,
 {
     const string Google = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
     ClientWebSocket? _ws; readonly SemaphoreSlim _send = new(1); CancellationTokenSource _stop = new(); readonly Dictionary<string, CancellationTokenSource> _calls = []; int _bytesIn, _bytesOut; volatile bool _leaving;
-    public string Model => model; public bool Open => _ws?.State == WebSocketState.Open; public double? ConnectMs { get; private set; } public DateTime LastSent { get; private set; }
+    public string Model => model; public bool Open => _ws?.State == WebSocketState.Open; public double? ConnectMs { get; private set; } public DateTime LastSent { get; private set; } public DateTime LastReceived { get; private set; } = DateTime.UtcNow;
     public event Action<float[]>? Audio; public event Action<string>? Said; public event Action<string>? Heard; public event Action? Interrupted; public event Action? TurnDone; public event Action<LiveClosed>? Closed;
     public Func<string, JsonElement, CancellationToken, Task<string>>? Run { get; set; }
 
@@ -37,7 +37,7 @@ public sealed class LiveSession(Secrets secrets, Settings settings, Usage usage,
         }
         catch (OperationCanceledException) when (!c.IsCancellationRequested) { ws.Dispose(); throw new LiveClosed("Gemini didn't answer in time."); }
         catch (WebSocketException e) { var code = (int)ws.HttpStatusCode; ws.Dispose(); throw new LiveClosed(code switch { 401 or 403 => "Gemini refused the key.", 429 => "Today's free Gemini allowance is used up.", _ => "I can't reach Gemini: " + e.Message }, code == 429); }
-        ConnectMs = w.Elapsed.TotalMilliseconds; LastSent = DateTime.UtcNow; usage.Add("gemini-live"); _ = Task.Run(() => Loop(ws, _stop.Token));
+        ConnectMs = w.Elapsed.TotalMilliseconds; LastSent = LastReceived = DateTime.UtcNow; usage.Add("gemini-live"); _ = Task.Run(() => Loop(ws, _stop.Token));
     }
 
     public static JsonObject Setup(string model, string system, IEnumerable<Tool> tools, string voice, string? handle)
@@ -53,7 +53,16 @@ public sealed class LiveSession(Secrets secrets, Settings settings, Usage usage,
         } };
     }
 
-    async Task Send(JsonNode m, CancellationToken c) { var ws = _ws; if (ws?.State != WebSocketState.Open) return; await _send.WaitAsync(c); try { await ws.SendAsync(Encoding.UTF8.GetBytes(m.ToJsonString()), WebSocketMessageType.Text, true, c); LastSent = DateTime.UtcNow; } finally { _send.Release(); } }
+    async Task Send(JsonNode m, CancellationToken c)
+    {
+        var ws = _ws; if (ws?.State != WebSocketState.Open) return;
+        using var sendTimeout = CancellationTokenSource.CreateLinkedTokenSource(c);
+        sendTimeout.CancelAfter(5000);
+        if (!await _send.WaitAsync(3000, sendTimeout.Token)) return;
+        try { await ws.SendAsync(Encoding.UTF8.GetBytes(m.ToJsonString()), WebSocketMessageType.Text, true, sendTimeout.Token); LastSent = DateTime.UtcNow; }
+        catch (Exception e) when (e is WebSocketException or OperationCanceledException or ObjectDisposedException) { Close(); }
+        finally { _send.Release(); }
+    }
     public Task Hear(float[] frame) { var b = new byte[frame.Length * 2]; for (int i = 0; i < frame.Length; i++) BitConverter.TryWriteBytes(b.AsSpan(i * 2), (short)(Math.Clamp(frame[i], -1, 1) * 32767)); _bytesIn += b.Length; return Send(new JsonObject { ["realtimeInput"] = new JsonObject { ["audio"] = new JsonObject { ["data"] = Convert.ToBase64String(b), ["mimeType"] = "audio/pcm;rate=16000" } } }, _stop.Token); }
     public Task Frame(byte[] jpeg) => Send(new JsonObject { ["realtimeInput"] = new JsonObject { ["mediaChunks"] = new JsonArray(new JsonObject { ["mimeType"] = "image/jpeg", ["data"] = Convert.ToBase64String(jpeg) }) } }, _stop.Token);
     public Task EndAudio() => Send(new JsonObject { ["realtimeInput"] = new JsonObject { ["audioStreamEnd"] = true } }, _stop.Token);
@@ -74,6 +83,7 @@ public sealed class LiveSession(Secrets secrets, Settings settings, Usage usage,
             while (!c.IsCancellationRequested)
             {
                 if (await Receive(ws, c) is not { } d) { why = new(Why(ws), (ws.CloseStatusDescription ?? "").Contains("quota", StringComparison.OrdinalIgnoreCase)); break; }
+                LastReceived = DateTime.UtcNow;
                 if (d.TryGetProperty("serverContent", out var s))
                 {
                     // An interruption outranks everything in the same message: what follows would be stale speech.

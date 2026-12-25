@@ -24,6 +24,12 @@ public static class PerfLog
         var line = $"{DateTime.UtcNow:O} intent={intent} provider={provider} capture_ms={captureMs:0.0} api_ttft_ms={apiTtftMs:0.0} tool_exec_ms={toolExecMs:0.0} total_ms={totalMs:0.0}\n";
         try { lock (Gate) File.AppendAllText(PathName, line); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
+
+    public static void RecordVoice(string provider, double wakeMs, double firstAudioMs, double toolMs, double totalMs, int recoveries)
+    {
+        var line = $"{DateTime.UtcNow:O} intent=live_voice provider={provider} wake_ms={wakeMs:0.0} first_audio_ms={firstAudioMs:0.0} tool_ms={toolMs:0.0} total_ms={totalMs:0.0} recoveries={recoveries}\n";
+        try { lock (Gate) File.AppendAllText(PathName, line); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
 }
 
 /// <summary>A place that can think. Everything above this line is the same whichever one answers.</summary>
