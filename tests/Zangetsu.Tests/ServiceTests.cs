@@ -289,4 +289,21 @@ public class ServiceTests : IDisposable
             if (File.Exists(tmp)) File.Delete(tmp);
         }
     }
+
+    [Fact] public async Task Multi_step_action_loop_chains_observe_act_verify_and_emits_steps()
+    {
+        var steps = new List<string>();
+        var images = new List<(string DataUrl, string Caption)>();
+        var take = () => { var copy = images.ToList(); images.Clear(); return copy; };
+        var t1 = new Tool("screen_look", "look", new { type = "object" }, (_, _) => { images.Add(("data:image/jpeg;base64,AA", "view1")); return Task.FromResult("Active: Chrome"); });
+        var t2 = new Tool("press_hotkey", "hotkey", new { type = "object", properties = new { combo = new { type = "string" } } }, (_, _) => { images.Add(("data:image/jpeg;base64,BB", "auto-verify")); return Task.FromResult("Sent ctrl+l"); });
+        _mind.Use("screen_look", new { }).Use("press_hotkey", new { combo = "ctrl+l" }).Say("Address bar is focused.");
+        var res = await k.Cortex.Think("sys", [("user", "focus address bar")], [t1, t2], false, true, s => steps.Add(s), default, maxSteps: 8, takeImages: take);
+        Assert.Equal("Address bar is focused.", res.Text);
+        Assert.Equal(2, res.Steps);
+        Assert.Equal(["screen_look", "press_hotkey"], steps);
+        Assert.Equal(3, _mind.Saw.Count);
+        Assert.Contains("auto-verify", _mind.Saw[2]);
+        Assert.Equal("Pressing shortcut", Tools.Doing("press_hotkey"));
+    }
 }
