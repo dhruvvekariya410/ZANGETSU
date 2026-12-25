@@ -193,6 +193,17 @@ public sealed class LinuxDesktopTests
         Assert.Contains("smoothstep(0.84, 0.96, zN)", html, StringComparison.Ordinal);
         Assert.Contains("window.addEventListener(\"blur\", stop3D)", html, StringComparison.Ordinal);
         Assert.Contains("bakeSwordSnapshot", html, StringComparison.Ordinal);
+
+        // Part 5: Material-3 side-by-side layout, slide-over Tools drawer, no redundant banners or orange audio hint.
+        Assert.DoesNotContain("id=\"shikai-banner\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("id=\"audio-hint\"", html, StringComparison.Ordinal);
+        Assert.Contains("id=\"tools-drawer\"", html, StringComparison.Ordinal);
+        Assert.Contains("id=\"btn-tools\"", html, StringComparison.Ordinal);
+        Assert.Contains("id=\"btn-audio-mode\"", html, StringComparison.Ordinal);
+        Assert.Contains("id=\"voice-state-pill\"", html, StringComparison.Ordinal);
+        Assert.Contains("id=\"action-chip-bar\"", html, StringComparison.Ordinal);
+        Assert.Contains("addEventListener(\"tool.step\"", html, StringComparison.Ordinal);
+        Assert.Contains("addEventListener(\"voice.state\"", html, StringComparison.Ordinal);
     }
 
     [Fact]
