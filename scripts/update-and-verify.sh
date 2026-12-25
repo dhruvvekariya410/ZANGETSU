@@ -112,18 +112,21 @@ else
   pass "All optional desktop, vision, AT-SPI, GTK/WebKit2 & audio packages present"
 fi
 
-# Check Static mode default (no eager WebGL / Three.js)
+# Check lazy 3D GLB default + Retreat Sword + zero duplicate meshes (no eager module import)
 if python3 - "$ROOT/src/Zangetsu.Cli/ui/index.html" <<'PY'
 import sys
 html = open(sys.argv[1], encoding="utf-8").read()
 assert '<script type="module">' not in html.lower()
-assert 'settings["sword.mode"] || "static"' in html
+assert 'settings["sword.mode"] || "3d"' in html
 assert 'window.ensureZangetsu3D = function' in html
+assert 'id="btn-retreat"' in html
+assert 'duplicateMeshesAdded: 0' in html
+assert 'id="tools-drawer"' in html
 PY
 then
-  pass "UI defaults to Static sword mode (zero eager Three.js/WebGL)"
+  pass "UI uses lazy 3D GLB default, Retreat Sword, 0 duplicate meshes & Tools drawer"
 else
-  fail "UI Static sword mode check failed"
+  fail "UI 3D/Retreat/Drawer check failed"
 fi
 log ""
 
