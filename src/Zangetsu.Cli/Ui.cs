@@ -117,6 +117,7 @@ static class UiServer
             }
             catch (Exception) { }
         }
+        // Mode stays strictly owned by ZangetsuCore; never reset mode on UI/SSE reconnect.
         _ = forceStandby;
 
         pipe.Event += (name, data) =>

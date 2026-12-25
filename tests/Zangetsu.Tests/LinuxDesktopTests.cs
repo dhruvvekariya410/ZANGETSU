@@ -187,5 +187,26 @@ public sealed class LinuxDesktopTests
         Assert.Contains("body.compact", html, StringComparison.Ordinal);
         Assert.Contains("bakeSwordSnapshot", html, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Mode_transition_logging_records_caller_and_reason()
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), $"zangetsu-mode-test-{Guid.NewGuid():N}.log");
+        var prev = Zangetsu.Core.Guardian.GuardianService.ModeLogPath;
+        Zangetsu.Core.Guardian.GuardianService.ModeLogPath = tmp;
+        try
+        {
+            Zangetsu.Core.Guardian.GuardianService.LogModeTransition("BANKAI", "SHIKAI", "KillSwitch", "double_esc");
+            Zangetsu.Core.Guardian.GuardianService.LogModeTransition("SHIKAI", "BANKAI", "shortcut/ui", "toggle_to_bankai");
+            var text = File.ReadAllText(tmp);
+            Assert.Contains("BANKAI -> SHIKAI caller=KillSwitch reason=double_esc", text, StringComparison.Ordinal);
+            Assert.Contains("SHIKAI -> BANKAI caller=shortcut/ui reason=toggle_to_bankai", text, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Zangetsu.Core.Guardian.GuardianService.ModeLogPath = prev;
+            if (File.Exists(tmp)) File.Delete(tmp);
+        }
+    }
 }
 #endif

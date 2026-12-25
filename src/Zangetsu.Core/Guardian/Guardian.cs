@@ -49,22 +49,40 @@ public sealed class GuardianService(Db db, EventLog events, Settings settings, I
     /// <summary>Cancelled by the emergency stop. Every running action must observe it.</summary>
     public CancellationToken Stop => _stop.Token;
 
-    public void EmergencyStop(string how)
+    public static string ModeLogPath { get; set; } = OperatingSystem.IsWindows()
+        ? Path.Combine(Path.GetTempPath(), "zangetsu-mode.log")
+        : "/tmp/zangetsu-mode.log";
+
+    public static void LogModeTransition(string oldMode, string newMode, string caller, string reason)
     {
+        try
+        {
+            var line = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {oldMode} -> {newMode} caller={caller} reason={reason}{Environment.NewLine}";
+            File.AppendAllText(ModeLogPath, line);
+        }
+        catch (Exception) { }
+    }
+
+    public void EmergencyStop(string how, string caller = "Guardian.EmergencyStop")
+    {
+        var was = _halted ? "SHIKAI" : "BANKAI";
         _halted = true;
         var prev = Interlocked.Exchange(ref _stop, new CancellationTokenSource());
         prev.Cancel();
+        LogModeTransition(was, "SHIKAI", caller, how);
         db.Exec("UPDATE approvals SET status='cancelled', decided=$now WHERE status='pending'", new { now = clock.Now });
-        Log(Ids.New("act"), "stopped", "emergency.stop", Origin.Owner, how, "Stop everything", new { how });
-        events.Publish("guardian.stopped", new { how }, Origin.Owner, "guardian");
+        Log(Ids.New("act"), "stopped", "emergency.stop", Origin.Owner, $"{caller}:{how}", "Stop everything", new { how, caller });
+        events.Publish("guardian.stopped", new { how, caller }, Origin.Owner, "guardian");
     }
 
-    public void Resume(Origin by)
+    public void Resume(Origin by, string caller = "Guardian.Resume", string reason = "owner_resume")
     {
         if (by != Origin.Owner) throw new UnauthorizedAccessException("Only the owner can resume after an emergency stop.");
+        var was = _halted ? "SHIKAI" : "BANKAI";
         Interlocked.Exchange(ref _stop, new CancellationTokenSource());
         _halted = false;
-        events.Publish("guardian.resumed", null, Origin.Owner, "guardian");
+        LogModeTransition(was, "BANKAI", caller, reason);
+        events.Publish("guardian.resumed", new { caller, reason }, Origin.Owner, "guardian");
     }
 
     static bool AllowedInShikai(Capability cap) =>

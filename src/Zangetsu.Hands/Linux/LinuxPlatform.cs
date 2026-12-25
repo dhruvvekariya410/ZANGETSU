@@ -808,20 +808,49 @@ public sealed class HandsService(IPointer? pointer = null)
         return null;
     }
 
+    public static Action<bool, int, int>? PointerInFlightChanged;
+    static int _pointerInFlight;
+    public static bool PointerActionInFlight => Volatile.Read(ref _pointerInFlight) > 0;
+
+    static void BeginPointerAction(int targetX, int targetY)
+    {
+        if (Interlocked.Increment(ref _pointerInFlight) == 1)
+            try { PointerInFlightChanged?.Invoke(true, targetX, targetY); } catch (Exception) { }
+    }
+
+    static void EndPointerAction()
+    {
+        if (Interlocked.Decrement(ref _pointerInFlight) <= 0)
+        {
+            Volatile.Write(ref _pointerInFlight, 0);
+            try { PointerInFlightChanged?.Invoke(false, 0, 0); } catch (Exception) { }
+        }
+    }
+
     public static Outcome MoveTo(int x, int y)
     {
         if (!InputArmed) return NoInput;
         if (!PlatformInfo.IsX11 || !PlatformInfo.HasTool("xdotool")) return WaylandMsg;
-        var r = PlatformInfo.Run("xdotool", ["mousemove", "--sync", x.ToString(), y.ToString()]);
-        return r.Code == 0 ? new(true, $"Moved pointer to ({x}, {y}).", true) : new(false, r.Err);
+        BeginPointerAction(x, y);
+        try
+        {
+            var r = PlatformInfo.Run("xdotool", ["mousemove", "--sync", x.ToString(), y.ToString()]);
+            return r.Code == 0 ? new(true, $"Moved pointer to ({x}, {y}).", true) : new(false, r.Err);
+        }
+        finally { EndPointerAction(); }
     }
 
     public static Outcome ClickAt(int x, int y, int button = 1)
     {
         if (GuardWindow() is { } blocked) return new(false, blocked);
         if (!PlatformInfo.IsX11 || !PlatformInfo.HasTool("xdotool")) return WaylandMsg;
-        var r = PlatformInfo.Run("xdotool", ["mousemove", "--sync", x.ToString(), y.ToString(), "click", button.ToString()]);
-        return r.Code == 0 ? new(true, $"Clicked at ({x}, {y}).", true) : new(false, r.Err);
+        BeginPointerAction(x, y);
+        try
+        {
+            var r = PlatformInfo.Run("xdotool", ["mousemove", "--sync", x.ToString(), y.ToString(), "click", button.ToString()]);
+            return r.Code == 0 ? new(true, $"Clicked at ({x}, {y}).", true) : new(false, r.Err);
+        }
+        finally { EndPointerAction(); }
     }
 
     public async Task<(Target? Best, List<Target> Others)> Find(string label, nint window = 0, bool fields = false, bool ocr = true, CancellationToken c = default)
@@ -1045,10 +1074,12 @@ public sealed class KillSwitchMonitor(Action<string> onKill) : IDisposable
                 var psi = new ProcessStartInfo(py)
                 {
                     UseShellExecute = false,
+                    RedirectStandardInput = true,
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
                     CreateNoWindow = true,
                 };
+                psi.Environment["ZANGETSU_KILLSWITCH_MANAGED"] = "1";
                 psi.ArgumentList.Add(script);
                 _proc = Process.Start(psi);
                 if (_proc == null) return;
@@ -1067,6 +1098,20 @@ public sealed class KillSwitchMonitor(Action<string> onKill) : IDisposable
                     }
                     catch (Exception) { }
                 });
+            }
+            catch (Exception) { }
+        }
+    }
+
+    public void SetPointerInFlight(bool active, int targetX, int targetY)
+    {
+        lock (_gate)
+        {
+            if (_proc is not { HasExited: false } p) return;
+            try
+            {
+                p.StandardInput.WriteLine(active ? $"ARM_POINTER {targetX} {targetY}" : "DISARM_POINTER");
+                p.StandardInput.Flush();
             }
             catch (Exception) { }
         }

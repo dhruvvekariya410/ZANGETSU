@@ -40,9 +40,9 @@ public sealed class Host : IDisposable
         // The owner clicked a tab or a card in the explainer, or closed it.
         k.On("guide", a => { if (a.Bool("closed") == true) { k.Voice?.Pause(); k.Explainer.Closed(); } else if (k.Explainer.Now != null) { var at = ((int)(a.Num("tab") ?? 0), (int)(a.Num("card") ?? 0)); if (k.Voice != null) _ = k.Voice.Tour(at, "en"); else k.Explainer.Point(at.Item1, at.Item2); } return Done; });
         k.On("sharingan", a => { k.Assistant.Eye(a.Bool("on") != false); return Done; });
-        k.On("stop", _ => { Emergency("a command"); return Done; });
-        k.On("resume", _ => { ResumeNow("a command"); return Done; });
-        k.On("halt.toggle", _ => { if (k.Guardian.Halted) ResumeNow("shortcut/ui"); else Emergency("shortcut/ui"); return Task.FromResult<object?>(new { halted = k.Guardian.Halted }); });
+        k.On("stop", a => { Emergency(a.Str("reason") ?? "rpc_stop", a.Str("caller") ?? "Pipe.stop"); return Done; });
+        k.On("resume", a => { ResumeNow(a.Str("reason") ?? "rpc_resume", a.Str("caller") ?? "Pipe.resume"); return Done; });
+        k.On("halt.toggle", a => { var c = a.Str("caller") ?? "shortcut/ui"; if (k.Guardian.Halted) ResumeNow("toggle_to_bankai", c); else Emergency("toggle_to_shikai", c); return Task.FromResult<object?>(new { halted = k.Guardian.Halted }); });
         k.On("quit", a => { k.Pipe.Broadcast("quit"); _ = Task.Delay(250).ContinueWith(t => _quit.TrySetResult()); return Done; });
         k.On("brief", _ => { var p = k.Plan(); var b = k.Briefer.Start(p, k.Issues(p), null, null); k.Show(b.Scene); return Task.FromResult<object?>(b.Spoken); });
 
@@ -107,12 +107,13 @@ public sealed class Host : IDisposable
 #if !WINDOWS
         HandsService.PasswordFieldCheck ??= LinuxVision.IsFocusedPasswordSync;
         _pointer = new LinuxPointerOverlay();
-        _killSwitch = new KillSwitchMonitor(reason => Emergency($"kill-switch ({reason})"));
+        _killSwitch = new KillSwitchMonitor(reason => Emergency(reason, "KillSwitch"));
+        HandsService.PointerInFlightChanged = (active, tx, ty) => _killSwitch?.SetPointerInFlight(active, tx, ty);
         k.PointerTap = (name, payload) => _pointer?.Send(name, payload);
 #endif
         // Start in SHIKAI standby (halted mode) so nothing acts until the owner unleashes BANKAI.
         if (Environment.GetEnvironmentVariable("ZANGETSU_START_ACTIVE") != "1")
-            k.Guardian.EmergencyStop("startup");
+            k.Guardian.EmergencyStop("startup", "Host.ctor");
 #if !WINDOWS
         _pointer?.Send("pointer.mode", new { bankai = !k.Guardian.Halted });
         if (!k.Guardian.Halted && Environment.GetEnvironmentVariable("ZANGETSU_NO_KEYS") == null) _killSwitch?.Arm();
@@ -180,26 +181,26 @@ public sealed class Host : IDisposable
     }
 
     object? _lastScreen;
-    public void Emergency(string how)
+    public void Emergency(string how, string caller = "Host.Emergency")
     {
-        k.Guardian.EmergencyStop(how); k.Assistant.Interrupt(); _lastScreen = null;
+        k.Guardian.EmergencyStop(how, caller); k.Assistant.Interrupt(); _lastScreen = null;
 #if !WINDOWS
         _killSwitch?.Disarm();
         _pointer?.Send("pointer.mode", new { bankai = false });
         _pointer?.Send("pointer.clear", new { now = true });
 #endif
-        k.Pipe.Broadcast("halted", new { halted = true, mode = "shikai" }); k.Pipe.Broadcast("clear"); k.Pipe.Broadcast("pointer.clear", new { now = true }); k.Pipe.Broadcast("sound", new { name = "dismiss" });
+        k.Pipe.Broadcast("halted", new { halted = true, mode = "shikai", caller, reason = how }); k.Pipe.Broadcast("clear"); k.Pipe.Broadcast("pointer.clear", new { now = true }); k.Pipe.Broadcast("sound", new { name = "dismiss" });
         k.Show(new("notice", [new Notice("SHIKAI standby active (halted mode). Actions are paused. Press Super+Alt+C or click the mode switch to unleash BANKAI.", "normal")], null, 12));
     }
 
-    public void ResumeNow(string how)
+    public void ResumeNow(string how, string caller = "Host.ResumeNow")
     {
-        k.Guardian.Resume(Origin.Owner);
+        k.Guardian.Resume(Origin.Owner, caller, how);
 #if !WINDOWS
         _pointer?.Send("pointer.mode", new { bankai = true });
         if (Environment.GetEnvironmentVariable("ZANGETSU_NO_KEYS") == null) _killSwitch?.Arm();
 #endif
-        k.Pipe.Broadcast("halted", new { halted = false, mode = "bankai" }); k.Pipe.Broadcast("sound", new { name = "done" });
+        k.Pipe.Broadcast("halted", new { halted = false, mode = "bankai", caller, reason = how }); k.Pipe.Broadcast("sound", new { name = "done" });
         k.Show(new("notice", [new Notice("BANKAI — Tensa Zangetsu unleashed! Full active mode is ON.", "good")], null, 6));
     }
 
