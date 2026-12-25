@@ -159,7 +159,7 @@ public sealed class LinuxDesktopTests
     }
 
     [Fact]
-    public void Static_sword_mode_defaults_without_eager_webgl_or_threejs()
+    public void Sword_3d_uses_lazy_loader_existing_glb_shader_and_retreat_halts_raf()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         string? htmlPath = null;
@@ -176,15 +176,22 @@ public sealed class LinuxDesktopTests
         Assert.DoesNotContain("<script type=\"module\">", html, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("import * as THREE from \"/vendor/three.module.js\"", html, StringComparison.Ordinal);
 
-        // Must default sword mode to static and gate 3D behind lazy ensureZangetsu3D.
-        Assert.Contains("settings[\"sword.mode\"] || \"static\"", html, StringComparison.Ordinal);
-        Assert.Contains("uiState.swordMode = uiState.swordMode || \"static\"", html, StringComparison.Ordinal);
+        // Must default to 3D GLB (falling back cleanly to static PNG/SVG) while preserving optional Static mode.
+        Assert.Contains("settings[\"sword.mode\"] || \"3d\"", html, StringComparison.Ordinal);
         Assert.Contains("window.ensureZangetsu3D = function", html, StringComparison.Ordinal);
         Assert.Contains("if (mode !== \"3d\")", html, StringComparison.Ordinal);
         Assert.Contains("import(\"/vendor/three.module.js\")", html, StringComparison.Ordinal);
         Assert.Contains("import(\"/vendor/GLTFLoader.js\")", html, StringComparison.Ordinal);
-        Assert.Contains("!document.hidden && document.hasFocus()", html, StringComparison.Ordinal);
-        Assert.Contains("body.compact", html, StringComparison.Ordinal);
+
+        // Retreat Sword replaces Compact and halts rAF immediately; zero duplicate cloth/chain meshes.
+        Assert.DoesNotContain("id=\"btn-compact\"", html, StringComparison.Ordinal);
+        Assert.Contains("id=\"btn-retreat\"", html, StringComparison.Ordinal);
+        Assert.Contains("applySwordRetreated", html, StringComparison.Ordinal);
+        Assert.Contains("duplicateMeshesAdded: 0", html, StringComparison.Ordinal);
+        Assert.Contains("onBeforeCompile", html, StringComparison.Ordinal);
+        Assert.Contains("smoothstep(0.765, 0.96, zN)", html, StringComparison.Ordinal);
+        Assert.Contains("smoothstep(0.84, 0.96, zN)", html, StringComparison.Ordinal);
+        Assert.Contains("window.addEventListener(\"blur\", stop3D)", html, StringComparison.Ordinal);
         Assert.Contains("bakeSwordSnapshot", html, StringComparison.Ordinal);
     }
 

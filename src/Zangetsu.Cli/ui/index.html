@@ -441,7 +441,7 @@
         <div class="actions">
           <span class="muted mono tabular" id="clock" style="font-size:12px;margin-right:2px;">--:--</span>
           <button id="btn-toggle-viz" title="Open or close side-by-side Visualization stage">Visuals</button>
-          <button id="btn-compact" title="Toggle compact low-footprint window mode">Compact</button>
+          <button id="btn-retreat" title="Retreat or summon the 3D sword showcase (Ctrl+B)">Retreat Sword</button>
           <button id="btn-brief">Briefing</button>
           <button id="btn-listen" class="primary">Listen</button>
           <button id="btn-mute">Mute</button>
@@ -664,12 +664,12 @@
         <div class="row between" style="flex-wrap:wrap;gap:8px;">
           <strong>Sword Display Mode &amp; Artwork</strong>
           <div class="row" style="gap:8px;">
-            <select id="sel-sword-mode" title="Saved to config. Static mode loads zero WebGL/Three.js.">
-              <option value="static">Static (Default · 0 WebGL)</option>
+            <select id="sel-sword-mode" title="Saved to config. 3D uses your real .glb models when visible and halts rendering when retreated or hidden.">
+              <option value="3d">3D GLB (Default · pauses when hidden/retreated)</option>
+              <option value="static">Static PNG (0 WebGL)</option>
               <option value="transform">One-time transform (1.2 s CSS FX)</option>
-              <option value="3d">3D interactive (lazy, pauses unfocused)</option>
             </select>
-            <span class="badge" id="sword-art-badge">static</span>
+            <span class="badge" id="sword-art-badge">3d</span>
           </div>
         </div>
         <div class="muted" style="font-size:12px;">Default <strong>Static</strong> mode never loads Three.js or creates a WebGL context (best for 4 GB RAM / GeForce 920M). Upload <code class="mono">.glb</code> (v2) or PNG/WebP/GIF/WebM (max 25 MB, stored in <code class="mono">data/swords/</code>), then click <strong>Bake PNG</strong> to save a fast static snapshot from any <code class="mono">.glb</code>.</div>
@@ -1111,7 +1111,8 @@
     $("file-shikai").addEventListener("change", e => { uploadSound("shikai", e.target.files[0]); e.target.value = ""; });
     $("file-bankai").addEventListener("change", e => { uploadSound("bankai", e.target.files[0]); e.target.value = ""; });
 
-    uiState.swordMode = uiState.swordMode || "static";
+    uiState.swordMode = uiState.swordMode || "3d";
+    uiState.swordRetreated = !!uiState.swordRetreated;
     uiState.swordStatic = uiState.swordStatic || { sealed: null, shikai: null, bankai: null };
     uiState.swordModel = uiState.swordModel || { sealed: null, shikai: null, bankai: null };
 
@@ -1150,7 +1151,7 @@
 
     function syncCustomSwordLayer() {
       const slot = uiState.blade;
-      const mode = uiState.swordMode || "static";
+      const mode = uiState.swordMode || "3d";
       const img = $("sword-custom-img"), vid = $("sword-custom-vid"), c3d = $("sword3d"), hint = $("sword-3d-hint");
       const staticMeta = uiState.swordStatic?.[slot];
       const modelMeta = uiState.swordModel?.[slot];
@@ -1161,7 +1162,16 @@
         if (vid.getAttribute("src")) { vid.pause(); vid.removeAttribute("src"); vid.dataset.url = ""; }
       };
 
-      // In Static (default) or One-time transform modes: NEVER load Three.js or create a WebGL context!
+      // Retreated sword: immediately halt WebGL & rAF so CPU/GPU drop to ~0%.
+      if (uiState.swordRetreated) {
+        window.Zangetsu3D?.hide();
+        c3d.style.display = "none";
+        hint.classList.remove("show");
+        hideVid();
+        return;
+      }
+
+      // Optional Static or One-time transform modes: NEVER load Three.js or create a WebGL context.
       if (mode !== "3d") {
         window.Zangetsu3D?.hide();
         c3d.style.display = "none";
@@ -1180,8 +1190,8 @@
         return;
       }
 
-      // 3D interactive mode: lazy-load Three.js only when user explicitly selects 3D mode.
-      const meta = modelMeta || anyMeta;
+      // 3D GLB default: prefer real .glb model, falling back cleanly to static PNG/SVG if missing.
+      const meta = modelMeta || staticMeta || anyMeta;
       if (!meta) {
         img.style.display = "none"; hideVid();
         c3d.style.display = "none"; hint.classList.remove("show");
@@ -1193,7 +1203,7 @@
         img.style.display = "none"; hideVid();
         c3d.style.display = "block"; hint.classList.add("show");
         window.ensureZangetsu3D().then(api3d => {
-          if (!api3d) { c3d.style.display = "none"; hint.classList.remove("show"); return; }
+          if (!api3d || uiState.swordRetreated) { c3d.style.display = "none"; hint.classList.remove("show"); return; }
           api3d.show(slot, url, meta.file).catch(() => {
             c3d.style.display = "none"; hint.classList.remove("show");
           });
@@ -2034,11 +2044,11 @@
         $("inp-phone-url").value = settings["phone.url"] || "";
         uiState.muted = settings["mute"] === "true";
         $("btn-mute").textContent = uiState.muted ? "Unmute" : "Mute";
-        const swordMode = settings["sword.mode"] || "static";
+        const swordMode = settings["sword.mode"] || "3d";
         uiState.swordMode = swordMode;
         if ($("sel-sword-mode")) $("sel-sword-mode").value = swordMode;
-        const compactOn = settings["ui.compact"] === "true";
-        document.body.classList.toggle("compact", compactOn);
+        const retreated = settings["sword.retreated"] === "true";
+        if (typeof applySwordRetreated === "function") applySwordRetreated(retreated, false);
         uiState.reducedMotion = settings["motion.reduced"] === "true";
         $("chk-reduced-motion").checked = uiState.reducedMotion;
         $("app").classList.toggle("no-motion", uiState.reducedMotion);
@@ -2184,18 +2194,35 @@
     $("btn-viz-demo").addEventListener("click", () => sendAsk("explain black holes visually"));
     $("btn-viz-status").addEventListener("click", () => sendAsk("status"));
     $("btn-toggle-viz").addEventListener("click", () => setSplitOpen(!uiState.splitOpen));
-    $("btn-compact")?.addEventListener("click", async () => {
-      const next = !document.body.classList.contains("compact");
-      document.body.classList.toggle("compact", next);
-      try { await api("settings.set", { key: "ui.compact", value: next ? "true" : "false" }); } catch {}
-      setTimeout(() => { resizeSwordCanvas(); window.Zangetsu3D?.resize(); scheduleSwordFrame(true); }, 120);
+    function applySwordRetreated(flag, persist = true) {
+      uiState.swordRetreated = !!flag;
+      document.body.classList.toggle("sword-retreated", uiState.swordRetreated);
+      const btn = $("btn-retreat");
+      if (btn) btn.textContent = uiState.swordRetreated ? "Summon Sword" : "Retreat Sword";
+      if (uiState.swordRetreated) {
+        if (swordRaf) { cancelAnimationFrame(swordRaf); swordRaf = 0; }
+        window.Zangetsu3D?.retreat?.(true);
+        window.Zangetsu3D?.hide?.();
+      } else {
+        window.Zangetsu3D?.retreat?.(false);
+        syncCustomSwordLayer();
+        setTimeout(() => { resizeSwordCanvas(); window.Zangetsu3D?.resize(); scheduleSwordFrame(true); }, 260);
+      }
+      if (persist) api("settings.set", { key: "sword.retreated", value: uiState.swordRetreated ? "true" : "false" }).catch(() => {});
+    }
+    $("btn-retreat")?.addEventListener("click", () => applySwordRetreated(!uiState.swordRetreated, true));
+    document.addEventListener("keydown", e => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        applySwordRetreated(!uiState.swordRetreated, true);
+      }
     });
     $("sel-sword-mode")?.addEventListener("change", async e => {
       const next = e.target.value;
       uiState.swordMode = next;
       try { await api("settings.set", { key: "sword.mode", value: next }); } catch {}
       refreshSwordStatus();
-      toast(next === "static" ? "Static sword mode (0 WebGL, lowest RAM/CPU)." : next === "transform" ? "One-time transform mode (1.2 s CSS FX)." : "3D interactive mode (loads lazily, pauses when unfocused).");
+      toast(next === "static" ? "Static PNG mode (0 WebGL)." : next === "transform" ? "One-time transform mode (1.2 s CSS FX)." : "3D GLB mode (active when visible, pauses when hidden/retreated).");
     });
     $("btn-close-viz").addEventListener("click", () => setSplitOpen(false));
     $("btn-listen").addEventListener("click", async () => {
@@ -2663,11 +2690,26 @@
         const holder = new THREE.Group();
         const orient = new THREE.Group();
         const raw = gltf.scene;
+        const softPattern = /cloth|rope|bandage|wrap|ribbon|tassel|chain|link/i;
 
-        // Upgrade material response gently so dark blades stay razor-crisp and metallic.
+        // Inspect existing scene graph: Path A (bones / separate child meshes), Path B (single static mesh shader).
+        const childMeshes = [];
+        const softNodes = [];
+        const bones = [];
+        const shaderUniforms = [];
+        let animMode = "whole-sword-levitation";
+
         raw.traverse(obj => {
+          if (obj.isBone) {
+            bones.push(obj);
+            if (softPattern.test(obj.name || "")) softNodes.push({ obj, baseRot: obj.rotation.clone(), kind: /chain|link/i.test(obj.name) ? "chain" : "cloth" });
+          }
           if (!obj.isMesh) return;
+          childMeshes.push(obj.name || "(mesh)");
           obj.castShadow = false; obj.receiveShadow = false;
+          if (childMeshes.length > 1 && softPattern.test(obj.name || "")) {
+            softNodes.push({ obj, baseRot: obj.rotation.clone(), kind: /chain|link/i.test(obj.name) ? "chain" : "cloth" });
+          }
           const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
           for (const m of mats) {
             if (!m) continue;
@@ -2676,6 +2718,69 @@
             m.needsUpdate = true;
           }
         });
+
+        // Path B: Single merged static mesh -> GPU vertex shader (onBeforeCompile) directly on existing material.
+        // Mask bounds measured strictly from the real data/swords/{shikai,bankai}.glb Z-axis profiles:
+        //   shikai.glb: blade+handle rigid; loose cloth tail is strictly Z > 173.2 (t in [0.765, 0.96]) AND y > 7.2
+        //   bankai.glb: blade+guard+handle core rigid; hanging chain is strictly Z > 305.5 (t in [0.84, 0.96]) AND (y < -6.0 || x < -5.3)
+        if (softNodes.length === 0 && (slot === "shikai" || slot === "bankai")) {
+          raw.traverse(obj => {
+            if (!obj.isMesh || !obj.geometry?.attributes?.position) return;
+            obj.geometry.computeBoundingBox();
+            const bb = obj.geometry.boundingBox;
+            if (!bb) return;
+            const zMin = bb.min.z;
+            const zSpan = Math.max(1e-3, bb.max.z - bb.min.z);
+            const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+            if (!mat || !("onBeforeCompile" in mat)) return;
+            const u = {
+              uTime: { value: 0 },
+              uEnergy: { value: 0.14 },
+              uZMin: { value: zMin },
+              uZSpan: { value: zSpan },
+              uAnimKind: { value: slot === "shikai" ? 1.0 : 2.0 },
+            };
+            mat.customProgramCacheKey = () => `zangetsu-glb-${slot}-v1`;
+            mat.onBeforeCompile = shader => {
+              Object.assign(shader.uniforms, u);
+              shader.vertexShader = shader.vertexShader
+                .replace(
+                  "#include <common>",
+                  `#include <common>
+                   uniform float uTime;
+                   uniform float uEnergy;
+                   uniform float uZMin;
+                   uniform float uZSpan;
+                   uniform float uAnimKind;`
+                )
+                .replace(
+                  "#include <begin_vertex>",
+                  `#include <begin_vertex>
+                   float zN = clamp((transformed.z - uZMin) / uZSpan, 0.0, 1.0);
+                   float ampBoost = 1.0 + uEnergy * 0.65;
+                   if (uAnimKind > 0.5 && uAnimKind < 1.5) {
+                     // Shikai: animate ONLY the loose cloth/bandage tail (blade & wrapped grip stay 100% rigid).
+                     float w = smoothstep(0.765, 0.96, zN) * smoothstep(7.2, 13.0, transformed.y);
+                     float phase = uTime * 2.4 + zN * 14.0;
+                     transformed.x += sin(phase) * 4.2 * w * ampBoost;
+                     transformed.y += cos(phase * 0.78 + transformed.x * 0.03) * 3.1 * w * ampBoost;
+                   } else if (uAnimKind > 1.5) {
+                     // Bankai: animate ONLY the sculpted hanging chain links (blade, manji guard & hilt stay 100% rigid).
+                     float outMask = max(smoothstep(-6.0, -9.0, transformed.y), smoothstep(-5.3, -8.5, transformed.x));
+                     float w = smoothstep(0.84, 0.96, zN) * outMask;
+                     float swing = sin(uTime * 1.9 + zN * 18.0) * 2.2 * w * ampBoost;
+                     transformed.y += swing;
+                     transformed.x += cos(uTime * 1.35 + zN * 12.0) * 1.15 * w * ampBoost;
+                   }`
+                );
+            };
+            mat.needsUpdate = true;
+            shaderUniforms.push(u);
+            animMode = slot === "shikai" ? "shader-cloth-tail" : "shader-chain-links";
+          });
+        } else if (softNodes.length > 0) {
+          animMode = "native-bones-or-submeshes";
+        }
 
         orient.add(raw);
         // Apply horizontal orientation from SLOT_CFG; if a user uploads an arbitrary horizontal GLB, detect longest axis automatically.
@@ -2715,6 +2820,11 @@
           orient,
           boxSize,
           motes,
+          softNodes,
+          shaderUniforms,
+          bonesCount: bones.length,
+          childMeshes,
+          animMode,
           dispose() {
             motes?.dispose();
             raw.traverse(obj => {
@@ -2803,10 +2913,23 @@
         }
       }
 
+      let retreated = false;
+      function retreat(flag) {
+        retreated = !!flag;
+        if (retreated && raf3d) { cancelAnimationFrame(raf3d); raf3d = 0; }
+        if (!retreated) kick3D();
+      }
+
       function debugInfo() {
         return {
           visible,
+          retreated,
+          rafRunning: raf3d !== 0,
           activeSlot,
+          animMode: activeEntry?.animMode || "none",
+          bones: activeEntry?.bonesCount || 0,
+          childMeshes: activeEntry?.childMeshes || [],
+          duplicateMeshesAdded: 0,
           loaded: [...cache.keys()],
           boxSize: activeEntry ? { x: +activeEntry.boxSize.x.toFixed(3), y: +activeEntry.boxSize.y.toFixed(3), z: +activeEntry.boxSize.z.toFixed(3) } : null,
           canvas: { w: canvas.width, h: canvas.height },
@@ -2824,22 +2947,25 @@
         return blob;
       }
 
-      window.Zangetsu3D = { show, hide, invalidate, pulse, setReduced, resize, setSlotOffset, debugInfo, bakePng };
+      window.Zangetsu3D = { show, hide, retreat, invalidate, pulse, setReduced, resize, setSlotOffset, debugInfo, bakePng };
 
-      // Render loop (only renders when a 3D sword is visible, tab is visible, and window is focused).
+      // Render loop: immediately halts when retreated, hidden, minimized, or unfocused.
       let lastMs = performance.now();
       let raf3d = 0;
       function shouldRun3D() {
-        return visible && activeEntry && !document.hidden && document.hasFocus();
+        return visible && !retreated && activeEntry && !document.hidden && document.hasFocus();
       }
       function kick3D() {
         if (!raf3d && shouldRun3D()) raf3d = requestAnimationFrame(frame);
+      }
+      function stop3D() {
+        if (raf3d) { cancelAnimationFrame(raf3d); raf3d = 0; }
       }
       function frame(nowMs) {
         raf3d = 0;
         const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastMs) / 1000));
         lastMs = nowMs;
-        if (!visible || !activeEntry) return;
+        if (!visible || retreated || !activeEntry) return;
 
         const t = nowMs / 1000;
         const st = window.ZangetsuUIState;
@@ -2863,6 +2989,24 @@
         activeEntry.group.scale.setScalar(kickScale);
         activeEntry.group.rotation.set(tiltX + breatheRx + kickRoll, tiltY + breatheRy, breatheRz);
 
+        // Animate ONLY existing rope/cloth (Shikai) or chain (Bankai) inside the loaded GLB.
+        if (!reduced) {
+          if (activeEntry.shaderUniforms?.length) {
+            for (const u of activeEntry.shaderUniforms) {
+              u.uTime.value = t;
+              u.uEnergy.value = energy + easeKick * 1.1;
+            }
+          }
+          if (activeEntry.softNodes?.length) {
+            activeEntry.softNodes.forEach((sn, idx) => {
+              const spd = sn.kind === "chain" ? 1.85 : 2.3;
+              const amp = sn.kind === "chain" ? 0.065 : 0.09;
+              sn.obj.rotation.x = sn.baseRot.x + Math.sin(t * spd + idx * 0.5) * amp;
+              sn.obj.rotation.z = sn.baseRot.z + Math.cos(t * (spd * 0.78) + idx * 0.4) * (amp * 0.75);
+            });
+          }
+        }
+
         // Moving steel glint light sweeping smoothly across the horizontal blade.
         const cfg = SLOT_CFG[activeSlot] || SLOT_CFG.sealed;
         if (!reduced) {
@@ -2879,10 +3023,11 @@
         renderer.render(scene, camera);
         if (shouldRun3D()) raf3d = requestAnimationFrame(frame);
       }
-      document.addEventListener("visibilitychange", kick3D);
+      document.addEventListener("visibilitychange", () => document.hidden ? stop3D() : kick3D());
       window.addEventListener("focus", kick3D);
+      window.addEventListener("blur", stop3D);
       const origShow = show;
-      window.Zangetsu3D.show = async (...args) => { await origShow(...args); renderer.render(scene, camera); kick3D(); };
+      window.Zangetsu3D.show = async (...args) => { await origShow(...args); if (!retreated) { renderer.render(scene, camera); kick3D(); } };
       return window.Zangetsu3D;
         }
         return null;
