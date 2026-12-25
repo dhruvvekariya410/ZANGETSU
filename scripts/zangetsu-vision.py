@@ -296,28 +296,66 @@ def capture_screen(req: dict) -> dict:
 
 
 INTERACTIVE_ROLES = {
-    "push button", "toggle button", "link", "menu item", "check menu item",
-    "radio menu item", "page tab", "check box", "radio button", "text",
-    "password text", "entry", "combo box", "list item", "tree item", "spin button",
+    "push button", "toggle button", "menu button", "link", "menu item", "check menu item",
+    "radio menu item", "page tab", "tab", "check box", "radio button", "switch", "text",
+    "password text", "entry", "combo box", "list item", "tree item", "spin button", "slider",
 }
+
+APP_ALIASES = {
+    "google-chrome": ["chrome", "google chrome", "chromium"],
+    "chrome": ["google chrome", "chromium"],
+    "brave-browser": ["brave"],
+    "firefox-esr": ["firefox"],
+    "code": ["visual studio code", "vscode", "code"],
+    "gnome-terminal-server": ["terminal", "gnome-terminal"],
+    "kgx": ["console", "terminal"],
+    "nautilus": ["files", "nautilus"],
+}
+
+
+def norm_app(name: str) -> str:
+    s = re.sub(r"^org\.gnome\.", "", (name or "").strip().lower())
+    s = re.sub(r"[-_./]+", " ", s)
+    s = re.sub(r"\b(browser|server|desktop|bin)\b", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def app_matches_filter(aname: str, app_filter: str) -> bool:
+    if not app_filter:
+        return True
+    fl = app_filter.strip().lower()
+    al = aname.strip().lower()
+    if fl in al or al in fl:
+        return True
+    fn = norm_app(fl)
+    an = norm_app(al)
+    if fn and an and (fn in an or an in fn):
+        return True
+    for key, aliases in APP_ALIASES.items():
+        if key == fl or fn == norm_app(key) or fl in aliases:
+            if any(alias in al or norm_app(alias) in an for alias in [key, *aliases]):
+                return True
+    ftoks = {t for t in fn.split() if len(t) >= 3}
+    atoks = {t for t in an.split() if len(t) >= 3}
+    return bool(ftoks and atoks and (ftoks & atoks))
 
 
 def walk_atspi(app_filter: str = "", limit: int = 80, check_focused_only: bool = False):
     results = []
     focused_password = False
 
-    if HAS_GI_ATSPI:
-        desktop = Atspi.get_desktop(0)
-        n_apps = desktop.get_child_count()
-        for i in range(n_apps):
-            app = desktop.get_child_at_index(i)
+    def collect_gi(apps, target_filter):
+        nonlocal focused_password
+        matched_any = False
+        for app in apps:
             if not app:
                 continue
             aname = (app.get_name() or "").strip()
             if OWN_RE.match(aname):
                 continue
-            if app_filter and app_filter.lower() not in aname.lower():
+            if target_filter and not app_matches_filter(aname, target_filter):
                 continue
+            matched_any = True
             stack = [(app, 0)]
             visited = 0
             while stack and visited < 1200 and len(results) < limit:
@@ -332,11 +370,16 @@ def walk_atspi(app_filter: str = "", limit: int = 80, check_focused_only: bool =
                     if role == "password text" and focused:
                         focused_password = True
                         if check_focused_only:
-                            return results, True
+                            return True
                     if not check_focused_only and role in INTERACTIVE_ROLES:
                         visible = states.contains(Atspi.StateType.VISIBLE) and states.contains(Atspi.StateType.SHOWING)
                         if visible:
                             name = (node.get_name() or "").strip()
+                            if not name:
+                                try:
+                                    name = (node.get_description() or "").strip()
+                                except Exception:
+                                    name = ""
                             if not name and role in ("text", "entry", "password text"):
                                 name = role
                             if name:
@@ -362,18 +405,28 @@ def walk_atspi(app_filter: str = "", limit: int = 80, check_focused_only: bool =
                             stack.append((ch, depth + 1))
                 except Exception:
                     continue
+        return matched_any
+
+    if HAS_GI_ATSPI:
+        desktop = Atspi.get_desktop(0)
+        apps = [desktop.get_child_at_index(i) for i in range(desktop.get_child_count())]
+        matched = collect_gi(apps, app_filter)
+        if not check_focused_only and app_filter and (not matched or not results):
+            collect_gi(apps, "")
         return results, focused_password
 
-    if HAS_PYATSPI:
-        desktop = pyatspi.Registry.getDesktop(0)
-        for app in desktop:
+    def collect_py(apps, target_filter):
+        nonlocal focused_password
+        matched_any = False
+        for app in apps:
             if not app:
                 continue
             aname = (app.name or "").strip()
             if OWN_RE.match(aname):
                 continue
-            if app_filter and app_filter.lower() not in aname.lower():
+            if target_filter and not app_matches_filter(aname, target_filter):
                 continue
+            matched_any = True
             stack = [(app, 0)]
             visited = 0
             while stack and visited < 1200 and len(results) < limit:
@@ -388,10 +441,10 @@ def walk_atspi(app_filter: str = "", limit: int = 80, check_focused_only: bool =
                     if role == "password text" and focused:
                         focused_password = True
                         if check_focused_only:
-                            return results, True
+                            return True
                     if not check_focused_only and role in INTERACTIVE_ROLES:
                         if st.contains(pyatspi.STATE_VISIBLE) and st.contains(pyatspi.STATE_SHOWING):
-                            name = (node.name or "").strip() or role
+                            name = (node.name or "").strip() or (getattr(node, "description", "") or "").strip() or role
                             comp = node.queryComponent()
                             ext = comp.getExtents(pyatspi.DESKTOP_COORDS)
                             if ext.width > 4 and ext.height > 4:
@@ -412,6 +465,14 @@ def walk_atspi(app_filter: str = "", limit: int = 80, check_focused_only: bool =
                             stack.append((ch, depth + 1))
                 except Exception:
                     continue
+        return matched_any
+
+    if HAS_PYATSPI:
+        desktop = pyatspi.Registry.getDesktop(0)
+        apps = list(desktop)
+        matched = collect_py(apps, app_filter)
+        if not check_focused_only and app_filter and (not matched or not results):
+            collect_py(apps, "")
         return results, focused_password
 
     return results, focused_password

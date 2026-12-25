@@ -152,6 +152,26 @@ public static class Desk
 
     public static nint LastExternalHandle { get { lock (_focusGate) return _lastExternalHandle; } }
 
+    public static bool IsPointInOwnWindow(int x, int y)
+    {
+        if (!PlatformInfo.IsX11 || !PlatformInfo.HasTool("wmctrl")) return false;
+        var (code, output, _) = PlatformInfo.Run("wmctrl", ["-lGpx"], 1500);
+        if (code != 0 || output.Length == 0) return false;
+        foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var parts = line.Split(' ', 9, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 9 || !long.TryParse(parts[0].Replace("0x", ""), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var id)) continue;
+            uint.TryParse(parts[2], out var pid);
+            if (!int.TryParse(parts[3], out var wx) || !int.TryParse(parts[4], out var wy) || !int.TryParse(parts[5], out var ww) || !int.TryParse(parts[6], out var wh)) continue;
+            var cls = parts[7].Split('.').FirstOrDefault() ?? "";
+            var title = parts[8].Trim();
+            var w = new Win32Window((nint)id, title, cls, ProcExe(pid), pid, false);
+            if (!IsOwn(w)) continue;
+            if (x >= wx && x <= wx + ww && y >= wy && y <= wy + wh) return true;
+        }
+        return false;
+    }
+
     public static List<Win32Window> All()
     {
         if (!PlatformInfo.IsX11 || !PlatformInfo.HasTool("wmctrl")) return [];
@@ -840,9 +860,10 @@ public sealed class HandsService(IPointer? pointer = null)
         finally { EndPointerAction(); }
     }
 
-    public static Outcome ClickAt(int x, int y, int button = 1)
+    public static Outcome ClickAt(int x, int y, int button = 1, nint window = 0)
     {
-        if (GuardWindow() is { } blocked) return new(false, blocked);
+        if (GuardWindow(window) is { } blocked) return new(false, blocked);
+        if (Desk.IsPointInOwnWindow(x, y)) return new(false, "That point is inside ZANGETSU's own window; only you can press things there.");
         if (!PlatformInfo.IsX11 || !PlatformInfo.HasTool("xdotool")) return WaylandMsg;
         BeginPointerAction(x, y);
         try
@@ -864,7 +885,7 @@ public sealed class HandsService(IPointer? pointer = null)
                 .Where(e => !e.IsPassword && (!fields || e.Kind is "text" or "entry" or "combo_box"))
                 .Select(e => new Target(e.Name, e.Kind, e.X, e.Y, e.W, e.H, 1.0, "atspi") { Window = window })
                 .ToList();
-            var (best, others) = Choose(label, targets, .65);
+            var (best, others) = Choose(label, targets, .62);
             if (best != null || others.Count > 1) return (best, others);
         }
         if (!ocr) return (null, []);
@@ -884,18 +905,20 @@ public sealed class HandsService(IPointer? pointer = null)
         if (best != null) return await Press(best, c);
         return others.Count > 1
             ? new(false, $"Several matches fit “{label}”: " + string.Join(" | ", others.Take(4).Select(o => o.Name)))
-            : new(false, $"Could not locate “{label}” on screen via OCR (ensure scrot/import and tesseract-ocr are installed).");
+            : new(false, $"Could not locate “{label}” on screen via AT-SPI or OCR. Call screen_look to click using [y, x] coordinates.");
     }
 
     public async Task<Outcome> Press(Target t, CancellationToken c = default)
     {
         if (GuardWindow(t.Window) is { } blocked) return new(false, blocked);
         if (!PlatformInfo.IsX11 || !PlatformInfo.HasTool("xdotool")) return WaylandMsg;
+        if (t.Window != 0 && Desk.Front()?.Handle != t.Window)
+            await Desk.FocusWithTimeout(t.Window, 2000, c);
         var ms = _pointer?.Move(t.Cx, t.Cy) ?? 0;
         _pointer?.Mark("ring", t, t.Name);
         if (ms > 0) try { await Task.Delay(Math.Min(ms, 450), c); } catch (OperationCanceledException) { _pointer?.Clear(); throw; }
         _pointer?.Press();
-        var res = ClickAt(t.Cx, t.Cy, 1);
+        var res = ClickAt(t.Cx, t.Cy, 1, t.Window);
         _ = Task.Delay(650).ContinueWith(_ => _pointer?.Clear());
         return res.Ok ? new(true, $"Clicked “{t.Name}”.", true, new { t.Cx, t.Cy }) : res;
     }

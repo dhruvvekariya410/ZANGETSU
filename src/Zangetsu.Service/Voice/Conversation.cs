@@ -112,17 +112,17 @@ public sealed class Conversation : IVoice, IDisposable
     bool Mic_(bool on) { lock (_micGate) { if (on == _mic.Running) return false; if (on) { _ears ??= Make(); _ears.EnableWake(_wake); _ears.Reset(); _mic.Start(); } else { _mic.Stop(); } } k.Pipe.Broadcast("mic", new { open = _mic.Running }); return true; }
     Ears Make() { var e = new Ears(k.Settings.Get("voice.denoise", "auto") == "on", (float)k.Settings.Number("voice.pause", .55)); e.Started += Began; e.Paused += Guess; e.Resumed += () => { _early?.Cts.Cancel(); _early = null; }; e.Finished += Ended; e.Woken += Woke; return e; }
 
-    public const int SpeakerEchoGateMs = 450;
+    public const int SpeakerEchoGateMs = 280;
     DateTime _echoHoldUntil;
     public bool SuppressEcho =>
         EffectiveAudioMode() == "speaker"
         && k.Settings.Flag("voice.suppressEcho", true)
         && (!_mic.Echo || k.Settings.Flag("voice.speakerStrictGate", true))
-        && (State == Talk.Speaking || _out.Playing || _replying || DateTime.UtcNow < _echoHoldUntil);
+        && (State == Talk.Speaking || _out.Playing || DateTime.UtcNow < _echoHoldUntil);
 
-    void ClearEchoBuffers()
+    void ClearEchoBuffers(bool clearPreRoll = true)
     {
-        lock (_past) _past.Clear();
+        if (clearPreRoll) lock (_past) _past.Clear();
         Interlocked.Exchange(ref _held, null);
     }
 
@@ -132,13 +132,13 @@ public sealed class Conversation : IVoice, IDisposable
             try
             {
                 var speakerMode = EffectiveAudioMode() == "speaker";
-                if (speakerMode && (State == Talk.Speaking || _out.Playing || _replying))
+                if (speakerMode && (State == Talk.Speaking || _out.Playing))
                     _echoHoldUntil = DateTime.UtcNow.AddMilliseconds(SpeakerEchoGateMs);
                 if (SuppressEcho)
                 {
                     _echo = Math.Max(_echo * .995f, _out.Level * .5f);
-                    // Discard speaker echo from both pre-roll and queued Live buffers so it never replays after the gate opens.
-                    ClearEchoBuffers();
+                    // Discard speaker echo while playing; during the short quiet tail keep pre-roll empty only if audio is still playing so speech onset right after playback is never clipped.
+                    ClearEchoBuffers(clearPreRoll: State == Talk.Speaking || _out.Playing);
                     continue;
                 }
                 var rms = 0f; foreach (var x in f) rms += x * x; rms = MathF.Sqrt(rms / f.Length); Level(rms, false);
@@ -420,7 +420,7 @@ public sealed class Conversation : IVoice, IDisposable
                     var toolSw = Stopwatch.StartNew();
                     if (_eye) return "ZANGETSU has already done this itself. Say nothing.";
                     if (!byName.TryGetValue(n, out var t)) return "There is no such tool.";
-                    if (Tools.Acts(n) || n == "zangetsu") for (int i = 0; i < 12 && _heard.Length == 0 && _asked && _run.Recent.Length < 4; i++) await Task.Delay(100, c);
+                    if (Tools.Acts(n) || n == "zangetsu") for (int i = 0; i < 4 && _heard.Length == 0 && _asked && _run.Recent.Length < 4; i++) await Task.Delay(100, c);
                     Agreed();
                     if (_yes is { } done && Tools.Acts(n)) return $"The owner said yes and ZANGETSU has already carried it out, so do not do it again: {(await done).Text} Tell them briefly.";
                     k.Core("open", Tools.Doing(n));

@@ -165,7 +165,7 @@ public static class LinuxAec
     public static bool EnsureLoaded()
     {
         if (Source != null && Sink != null) return true;
-        if (_attempted) return Source != null;
+        if (_attempted) return HasVerifiedPair;
         _attempted = true;
         if (!Zangetsu.Hands.PlatformInfo.HasTool("pactl"))
         {
@@ -324,7 +324,7 @@ public sealed class Mic(Func<string?> device) : IMic
         }
         else
         {
-            foreach (var a in new[] { "--raw", $"--rate={Rate}", "--channels=1", "--format=s16le", "--latency-msec=60" }) psi.ArgumentList.Add(a);
+            foreach (var a in new[] { "--raw", $"--rate={Rate}", "--channels=1", "--format=s16le", "--latency-msec=100" }) psi.ArgumentList.Add(a);
             if (!string.IsNullOrEmpty(target)) psi.ArgumentList.Add($"--device={target}");
             Name = target ?? "PulseAudio default";
         }
@@ -384,15 +384,15 @@ public sealed class Speaker(Func<string?> device, Func<double> volume) : ISpeake
             if (pw == null && pa == null) throw new InvalidOperationException("No PipeWire (pw-cat) or PulseAudio (paplay) player is installed.");
             var psi = new System.Diagnostics.ProcessStartInfo(pw ?? pa!) { UseShellExecute = false, RedirectStandardInput = true, CreateNoWindow = true };
             var target = device();
-            if (string.IsNullOrEmpty(target) && LinuxAec.Sink != null) target = LinuxAec.Sink;
+            if (string.IsNullOrEmpty(target) && LinuxAec.HasVerifiedPair && LinuxAec.Sink != null) target = LinuxAec.Sink;
             if (pw != null) { foreach (var a in new[] { "--playback", "--rate", Rate.ToString(), "--channels", "1", "--format", "s16", "-" }) psi.ArgumentList.Add(a); if (!string.IsNullOrEmpty(target)) { psi.ArgumentList.Add("--target"); psi.ArgumentList.Add(target); } }
-            else { foreach (var a in new[] { "--raw", $"--rate={Rate}", "--channels=1", "--format=s16le", "--latency-msec=60" }) psi.ArgumentList.Add(a); if (!string.IsNullOrEmpty(target)) psi.ArgumentList.Add($"--device={target}"); }
+            else { foreach (var a in new[] { "--raw", $"--rate={Rate}", "--channels=1", "--format=s16le", "--latency-msec=100" }) psi.ArgumentList.Add(a); if (!string.IsNullOrEmpty(target)) psi.ArgumentList.Add($"--device={target}"); }
             p = System.Diagnostics.Process.Start(psi); if (p == null) return;
             var buf = new byte[1200]; var quiet = 0;
             while (true)
             {
                 int n = 0; double e = 0; var v = (float)Math.Clamp(volume(), 0, 1);
-                lock (_gate) { for (; n < buf.Length / 2 && _q.Count > 0; n++) { var x = _q.Dequeue() * v * (Duck ? .25f : 1f); e += x * x; BitConverter.TryWriteBytes(buf.AsSpan(n * 2), (short)(Math.Clamp(x, -1, 1) * 32767)); } if (n == 0 && quiet > 20 && !_drained.Task.IsCompleted) _drained.TrySetResult(); }
+                lock (_gate) { for (; n < buf.Length / 2 && _q.Count > 0; n++) { var x = _q.Dequeue() * v * (Duck ? .25f : 1f); e += x * x; BitConverter.TryWriteBytes(buf.AsSpan(n * 2), (short)(Math.Clamp(x, -1, 1) * 32767)); } if (n == 0 && quiet > 8 && !_drained.Task.IsCompleted) _drained.TrySetResult(); }
                 if (n > 0) { p.StandardInput.BaseStream.Write(buf, 0, n * 2); p.StandardInput.BaseStream.Flush(); Level = (float)Math.Sqrt(e / n); Levelled?.Invoke(Level); quiet = 0; }
                 else { quiet++; Level = 0; Thread.Sleep(20); if (quiet > 200) { lock (_gate) if (_q.Count == 0) { _run = false; break; } } }
             }

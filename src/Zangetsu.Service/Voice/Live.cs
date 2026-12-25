@@ -21,6 +21,7 @@ public sealed class LiveSession(Secrets secrets, Settings settings, Usage usage,
 {
     const string Google = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
     ClientWebSocket? _ws; readonly SemaphoreSlim _send = new(1); CancellationTokenSource _stop = new(); readonly Dictionary<string, CancellationTokenSource> _calls = []; int _bytesIn, _bytesOut; volatile bool _leaving;
+    System.Threading.Channels.Channel<JsonNode>? _outbox;
     public string Model => model; public bool Open => _ws?.State == WebSocketState.Open; public double? ConnectMs { get; private set; } public DateTime LastSent { get; private set; } public DateTime LastReceived { get; private set; } = DateTime.UtcNow;
     public event Action<float[]>? Audio; public event Action<string>? Said; public event Action<string>? Heard; public event Action? Interrupted; public event Action? TurnDone; public event Action<LiveClosed>? Closed;
     public Func<string, JsonElement, CancellationToken, Task<string>>? Run { get; set; }
@@ -32,12 +33,21 @@ public sealed class LiveSession(Secrets secrets, Settings settings, Usage usage,
         using var t = CancellationTokenSource.CreateLinkedTokenSource(c); t.CancelAfter(8000);
         try
         {
-            await ws.ConnectAsync(new Uri(endpoint ?? Google), t.Token); _ws = ws; await Send(Setup(model, system, tools, settings.Get("voice.gemini", "Charon"), memory.For(model)), t.Token);
+            await ws.ConnectAsync(new Uri(endpoint ?? Google), t.Token); _ws = ws; await SendDirect(ws, Setup(model, system, tools, settings.Get("voice.gemini", "Charon"), memory.For(model)), t.Token);
             var first = await Receive(ws, t.Token); if (first == null || !first.Value.TryGetProperty("setupComplete", out _)) throw new LiveClosed(Why(ws));
         }
         catch (OperationCanceledException) when (!c.IsCancellationRequested) { ws.Dispose(); throw new LiveClosed("Gemini didn't answer in time."); }
         catch (WebSocketException e) { var code = (int)ws.HttpStatusCode; ws.Dispose(); throw new LiveClosed(code switch { 401 or 403 => "Gemini refused the key.", 429 => "Today's free Gemini allowance is used up.", _ => "I can't reach Gemini: " + e.Message }, code == 429); }
-        ConnectMs = w.Elapsed.TotalMilliseconds; LastSent = LastReceived = DateTime.UtcNow; usage.Add("gemini-live"); _ = Task.Run(() => Loop(ws, _stop.Token));
+        var outbox = System.Threading.Channels.Channel.CreateBounded<JsonNode>(new System.Threading.Channels.BoundedChannelOptions(240)
+        {
+            SingleReader = true,
+            SingleWriter = false,
+            FullMode = System.Threading.Channels.BoundedChannelFullMode.DropOldest,
+        });
+        _outbox = outbox;
+        ConnectMs = w.Elapsed.TotalMilliseconds; LastSent = LastReceived = DateTime.UtcNow; usage.Add("gemini-live");
+        _ = Task.Run(() => PumpSend(ws, outbox.Reader, _stop.Token));
+        _ = Task.Run(() => Loop(ws, _stop.Token));
     }
 
     public static JsonObject Setup(string model, string system, IEnumerable<Tool> tools, string voice, string? handle)
@@ -53,9 +63,9 @@ public sealed class LiveSession(Secrets secrets, Settings settings, Usage usage,
         } };
     }
 
-    async Task Send(JsonNode m, CancellationToken c)
+    async Task SendDirect(ClientWebSocket ws, JsonNode m, CancellationToken c)
     {
-        var ws = _ws; if (ws?.State != WebSocketState.Open) return;
+        if (ws.State != WebSocketState.Open) return;
         using var sendTimeout = CancellationTokenSource.CreateLinkedTokenSource(c);
         sendTimeout.CancelAfter(5000);
         if (!await _send.WaitAsync(3000, sendTimeout.Token)) return;
@@ -63,8 +73,36 @@ public sealed class LiveSession(Secrets secrets, Settings settings, Usage usage,
         catch (Exception e) when (e is WebSocketException or OperationCanceledException or ObjectDisposedException) { Close(); }
         finally { _send.Release(); }
     }
+
+    async Task PumpSend(ClientWebSocket ws, System.Threading.Channels.ChannelReader<JsonNode> reader, CancellationToken c)
+    {
+        try
+        {
+            await foreach (var m in reader.ReadAllAsync(c))
+            {
+                if (ws.State != WebSocketState.Open) break;
+                await SendDirect(ws, m, c);
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    Task Send(JsonNode m, CancellationToken c)
+    {
+        var box = _outbox;
+        if (box != null && _ws?.State == WebSocketState.Open)
+        {
+            box.Writer.TryWrite(m);
+            return Task.CompletedTask;
+        }
+        return Task.CompletedTask;
+    }
+
+    public static JsonObject FramePayload(byte[] jpeg) =>
+        new() { ["realtimeInput"] = new JsonObject { ["video"] = new JsonObject { ["mimeType"] = "image/jpeg", ["data"] = Convert.ToBase64String(jpeg) } } };
+
     public Task Hear(float[] frame) { var b = new byte[frame.Length * 2]; for (int i = 0; i < frame.Length; i++) BitConverter.TryWriteBytes(b.AsSpan(i * 2), (short)(Math.Clamp(frame[i], -1, 1) * 32767)); _bytesIn += b.Length; return Send(new JsonObject { ["realtimeInput"] = new JsonObject { ["audio"] = new JsonObject { ["data"] = Convert.ToBase64String(b), ["mimeType"] = "audio/pcm;rate=16000" } } }, _stop.Token); }
-    public Task Frame(byte[] jpeg) => Send(new JsonObject { ["realtimeInput"] = new JsonObject { ["mediaChunks"] = new JsonArray(new JsonObject { ["mimeType"] = "image/jpeg", ["data"] = Convert.ToBase64String(jpeg) }) } }, _stop.Token);
+    public Task Frame(byte[] jpeg) => Send(FramePayload(jpeg), _stop.Token);
     public Task EndAudio() => Send(new JsonObject { ["realtimeInput"] = new JsonObject { ["audioStreamEnd"] = true } }, _stop.Token);
     /// <summary>Gives the model something to say or answer, from ZANGETSU rather than from the microphone.</summary>
     public Task Tell(string text) => Send(new JsonObject { ["realtimeInput"] = new JsonObject { ["text"] = text } }, _stop.Token);
@@ -101,7 +139,7 @@ public sealed class LiveSession(Secrets secrets, Settings settings, Usage usage,
         }
         catch (OperationCanceledException) { }
         catch (Exception e) { why = new(Open ? e.Message : "The connection to Gemini dropped."); }
-        finally { usage.Add("gemini-live-audio", _bytesIn / 32000, _bytesOut / 48000); _bytesIn = _bytesOut = 0; ws.Dispose(); if (_ws == ws) _ws = null; if (!c.IsCancellationRequested) Closed?.Invoke(why ?? new("The session ended.")); }
+        finally { usage.Add("gemini-live-audio", _bytesIn / 32000, _bytesOut / 48000); _bytesIn = _bytesOut = 0; _outbox?.Writer.TryComplete(); ws.Dispose(); if (_ws == ws) _ws = null; if (!c.IsCancellationRequested) Closed?.Invoke(why ?? new("The session ended.")); }
     }
     /// <summary>The server has announced it will close; the next quiet moment is the time to reconnect.</summary>
     public bool Leaving => _leaving; public bool CanResume => memory.For(model) != null;
@@ -112,6 +150,6 @@ public sealed class LiveSession(Secrets secrets, Settings settings, Usage usage,
         try { r = Run == null ? "Unavailable." : await Run(name, f.TryGetProperty("args", out var a) ? a : Json.Element(new { }), cts.Token); } catch (OperationCanceledException) { return; } catch (Exception e) { r = "Failed: " + e.Message; } finally { lock (_calls) _calls.Remove(id); }
         try { await Send(new JsonObject { ["toolResponse"] = new JsonObject { ["functionResponses"] = new JsonArray(new JsonObject { ["id"] = id, ["name"] = name, ["response"] = new JsonObject { ["result"] = r.Length > 7000 ? r[..7000] : r }, ["scheduling"] = "WHEN_IDLE" }) } }, _stop.Token); } catch (Exception e) when (e is WebSocketException or OperationCanceledException or ObjectDisposedException) { }
     }
-    public void Close() { _stop.Cancel(); var ws = _ws; _ws = null; try { ws?.Abort(); } catch (ObjectDisposedException) { } lock (_calls) foreach (var c in _calls.Values) c.Cancel(); }
+    public void Close() { _stop.Cancel(); _outbox?.Writer.TryComplete(); var ws = _ws; _ws = null; try { ws?.Abort(); } catch (ObjectDisposedException) { } lock (_calls) foreach (var c in _calls.Values) c.Cancel(); }
     public void Dispose() => Close();
 }

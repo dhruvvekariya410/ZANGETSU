@@ -2482,7 +2482,7 @@
       updateVoicePill($("voice-state-label")?.textContent || "Standby", next);
       try {
         await api("settings.set", { key: "voice.audioMode", value: next });
-        toast(next === "earphones" ? "Earphones mode: full-duplex hot mic." : "Speaker mode: strict half-duplex gate (zero echo, 450 ms tail).");
+        toast(next === "earphones" ? "Earphones mode: full-duplex hot mic." : "Speaker mode: strict half-duplex gate (280 ms tail, zero echo).");
       } catch (e) { toast(e.message, true); }
     });
 

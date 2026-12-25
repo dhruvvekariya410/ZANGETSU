@@ -330,8 +330,12 @@ public sealed class Host : IDisposable
             return new { ok = false, app = cap.ActiveApp, title = cap.ActiveTitle, text = "", note = cap.Error ?? "Password manager is active." };
         if (cap.Ok)
         {
-            _lastScreen = new { app = cap.ActiveApp, title = cap.ActiveTitle, at = k.Clock.Now, snippet = $"{cap.ImageW}x{cap.ImageH} JPEG ({cap.JpegBytes / 1024} KB, {cap.Ms:0} ms via {cap.Method})" };
-            k.Events.Publish("screen.read", new { app = cap.ActiveApp, title = cap.ActiveTitle, ms = cap.Ms, bytes = cap.JpegBytes, method = cap.Method }, Origin.Owner, "screen");
+            var a11y = await LinuxVision.A11yTreeAsync(cap.ActiveApp, 20, c);
+            var controls = a11y.Where(x => !x.IsPassword).Take(12).Select(x => $"{x.Kind}: {x.Name}").ToList();
+            var controlsLine = controls.Count > 0 ? $"\nControls: {string.Join(" | ", controls)}" : "\nControls: (none exposed via AT-SPI; vision JPEG ready)";
+            var winList = cap.Windows.Count > 0 ? $"\nWindows: {string.Join(", ", cap.Windows.Take(8).Select(w => w.App))}" : "";
+            _lastScreen = new { app = cap.ActiveApp, title = cap.ActiveTitle, at = k.Clock.Now, snippet = $"{cap.ImageW}x{cap.ImageH} JPEG ({cap.JpegBytes / 1024} KB, {cap.Ms:0} ms via {cap.Method}){controlsLine}" };
+            k.Events.Publish("screen.read", new { app = cap.ActiveApp, title = cap.ActiveTitle, ms = cap.Ms, bytes = cap.JpegBytes, method = cap.Method, controls = controls.Count }, Origin.Owner, "screen");
             return new
             {
                 ok = true,
@@ -342,8 +346,9 @@ public sealed class Host : IDisposable
                 width = cap.ImageW,
                 height = cap.ImageH,
                 method = cap.Method,
-                text = $"{cap.ActiveApp} — {cap.ActiveTitle} ({cap.ImageW}x{cap.ImageH} JPEG, {cap.JpegBytes / 1024} KB in {cap.Ms:0} ms via {cap.Method})",
-                note = "Fast JPEG captured locally (never stored to disk permanently).",
+                controls = controls.Count,
+                text = $"{cap.ActiveApp} — {cap.ActiveTitle} ({cap.ImageW}x{cap.ImageH} JPEG, {cap.JpegBytes / 1024} KB in {cap.Ms:0} ms via {cap.Method}){winList}{controlsLine}",
+                note = "Fast JPEG captured locally + AT-SPI controls inspected (never stored to disk permanently).",
             };
         }
 #endif

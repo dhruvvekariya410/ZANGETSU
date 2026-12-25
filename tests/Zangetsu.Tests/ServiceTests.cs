@@ -342,7 +342,7 @@ public class ServiceTests : IDisposable
 
     [Fact] public void Speaker_mode_enforces_strict_echo_gate_even_when_aec_reports_active_and_earphones_stays_full_duplex()
     {
-        Assert.Equal(450, Zangetsu.Voice.Conversation.SpeakerEchoGateMs);
+        Assert.Equal(280, Zangetsu.Voice.Conversation.SpeakerEchoGateMs);
         var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
         var stateProp = typeof(Zangetsu.Voice.Conversation).GetProperty("State")!;
         var holdField = typeof(Zangetsu.Voice.Conversation).GetField("_echoHoldUntil", flags)!;
@@ -376,5 +376,26 @@ public class ServiceTests : IDisposable
         stateProp.SetValue(voice, Zangetsu.Voice.Talk.Speaking);
         holdField.SetValue(voice, DateTime.UtcNow.AddMilliseconds(Zangetsu.Voice.Conversation.SpeakerEchoGateMs));
         Assert.False(voice.SuppressEcho);
+    }
+
+    [Fact] public void Live_frame_uses_video_field_and_cloud_sse_preserves_thought_signature_and_parallel_calls()
+    {
+        var frame = Zangetsu.Voice.LiveSession.FramePayload([1, 2, 3]);
+        var ri = frame["realtimeInput"]!.AsObject();
+        Assert.True(ri.ContainsKey("video"));
+        Assert.False(ri.ContainsKey("mediaChunks"));
+        Assert.Equal("image/jpeg", ri["video"]!["mimeType"]!.GetValue<string>());
+
+        var payloads = new[]
+        {
+            """{"choices":[{"delta":{"tool_calls":[{"id":"call_a","function":{"name":"screen_look","arguments":"{}"},"extra_content":{"google":{"thought_signature":"sig_123"}}}]}}]}""",
+            """{"choices":[{"delta":{"tool_calls":[{"id":"call_b","function":{"name":"press_hotkey","arguments":"{\"combo\":\"ctrl+l\"}"}}]}}]}""",
+        };
+        var msg = CloudMind.AssembleSse(payloads).GetProperty("choices")[0].GetProperty("message");
+        var tcs = msg.GetProperty("tool_calls");
+        Assert.Equal(2, tcs.GetArrayLength());
+        Assert.Equal("screen_look", tcs[0].GetProperty("function").GetProperty("name").GetString());
+        Assert.Equal("sig_123", tcs[0].GetProperty("extra_content").GetProperty("google").GetProperty("thought_signature").GetString());
+        Assert.Equal("press_hotkey", tcs[1].GetProperty("function").GetProperty("name").GetString());
     }
 }

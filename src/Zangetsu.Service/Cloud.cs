@@ -100,21 +100,15 @@ public sealed class CloudMind(Settings settings, Secrets secrets, Usage usage) :
         }
     }
 
-    async Task<JsonElement> ReadSseAsync(HttpResponseMessage r, Stopwatch reqSw, CancellationToken c)
+    public static JsonElement AssembleSse(IEnumerable<string> dataPayloads)
     {
-        using var stream = await r.Content.ReadAsStreamAsync(c);
-        using var reader = new StreamReader(stream, Encoding.UTF8);
         var text = new StringBuilder();
-        var calls = new SortedDictionary<int, (string Id, string Name, StringBuilder Args)>();
+        var calls = new SortedDictionary<int, (string Id, string Name, StringBuilder Args, JsonObject Extra)>();
+        var idToIdx = new Dictionary<string, int>(StringComparer.Ordinal);
         long promptTok = 0, compTok = 0;
-        var gotFirst = false;
 
-        while (!c.IsCancellationRequested)
+        foreach (var payload in dataPayloads)
         {
-            var line = await reader.ReadLineAsync(c);
-            if (line == null) break;
-            if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
-            var payload = line[5..].Trim();
             if (payload.Length == 0 || payload == "[DONE]") break;
             JsonElement ev;
             try { ev = Json.Read<JsonElement>(payload); } catch (JsonException) { continue; }
@@ -127,41 +121,56 @@ public sealed class CloudMind(Settings settings, Secrets secrets, Usage usage) :
             var c0 = ch[0];
             if (!c0.TryGetProperty("delta", out var delta) || delta.ValueKind != JsonValueKind.Object) continue;
             if (delta.Str("content") is { Length: > 0 } chunk)
-            {
-                if (!gotFirst) { gotFirst = true; LastTtftMs = reqSw.Elapsed.TotalMilliseconds; }
                 text.Append(chunk);
-            }
             if (delta.TryGetProperty("tool_calls", out var tcs) && tcs.ValueKind == JsonValueKind.Array)
             {
-                if (!gotFirst) { gotFirst = true; LastTtftMs = reqSw.Elapsed.TotalMilliseconds; }
                 foreach (var tc in tcs.EnumerateArray())
                 {
-                    var idx = (int)(tc.Num("index") ?? 0);
+                    var tcId = tc.Str("id");
+                    int idx;
+                    if (tc.TryGetProperty("index", out var idxEl) && idxEl.ValueKind == JsonValueKind.Number)
+                        idx = idxEl.GetInt32();
+                    else if (!string.IsNullOrEmpty(tcId) && idToIdx.TryGetValue(tcId, out var existingIdx))
+                        idx = existingIdx;
+                    else if (!string.IsNullOrEmpty(tcId))
+                        idx = calls.Count == 0 ? 0 : calls.Keys.Max() + 1;
+                    else
+                        idx = calls.Count == 0 ? 0 : calls.Keys.Max();
+
+                    if (!string.IsNullOrEmpty(tcId)) idToIdx[tcId] = idx;
                     if (!calls.TryGetValue(idx, out var entry))
-                        entry = (tc.Str("id") ?? $"call_{idx}", "", new StringBuilder());
-                    if (tc.Str("id") is { Length: > 0 } id) entry = (id, entry.Name, entry.Args);
+                        entry = (tcId ?? $"call_{idx}", "", new StringBuilder(), new JsonObject());
+                    if (!string.IsNullOrEmpty(tcId)) entry = (tcId, entry.Name, entry.Args, entry.Extra);
                     if (tc.TryGetProperty("function", out var fn))
                     {
-                        if (fn.Str("name") is { Length: > 0 } nm) entry = (entry.Id, entry.Name + nm, entry.Args);
+                        if (fn.Str("name") is { Length: > 0 } nm) entry = (entry.Id, entry.Name + nm, entry.Args, entry.Extra);
                         if (fn.Str("arguments") is { Length: > 0 } ag) entry.Args.Append(ag);
+                    }
+                    // Preserve provider metadata such as Gemini's extra_content.google.thought_signature for multi-step tool calls.
+                    foreach (var prop in tc.EnumerateObject())
+                    {
+                        if (prop.Name is "index" or "id" or "type" or "function") continue;
+                        entry.Extra[prop.Name] = JsonNode.Parse(prop.Value.GetRawText());
                     }
                     calls[idx] = entry;
                 }
             }
         }
-        if (!gotFirst) LastTtftMs = reqSw.Elapsed.TotalMilliseconds;
-        var msg = new JsonObject { ["content"] = text.ToString() };
+        var msg = new JsonObject { ["content"] = calls.Count > 0 && text.Length == 0 ? null : text.ToString() };
         if (calls.Count > 0)
         {
             var arr = new JsonArray();
             foreach (var entry in calls.Values)
             {
-                arr.Add(new JsonObject
+                var obj = new JsonObject
                 {
                     ["id"] = entry.Id,
                     ["type"] = "function",
                     ["function"] = new JsonObject { ["name"] = entry.Name, ["arguments"] = entry.Args.ToString() },
-                });
+                };
+                foreach (var kv in entry.Extra)
+                    obj[kv.Key] = kv.Value?.DeepClone();
+                arr.Add(obj);
             }
             msg["tool_calls"] = arr;
         }
@@ -171,6 +180,32 @@ public sealed class CloudMind(Settings settings, Secrets secrets, Usage usage) :
             ["usage"] = new JsonObject { ["prompt_tokens"] = promptTok, ["completion_tokens"] = compTok },
         };
         return Json.Read<JsonElement>(root.ToJsonString());
+    }
+
+    async Task<JsonElement> ReadSseAsync(HttpResponseMessage r, Stopwatch reqSw, CancellationToken c)
+    {
+        using var stream = await r.Content.ReadAsStreamAsync(c);
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        var payloads = new List<string>();
+        var gotFirst = false;
+
+        while (!c.IsCancellationRequested)
+        {
+            var line = await reader.ReadLineAsync(c);
+            if (line == null) break;
+            if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
+            var payload = line[5..].Trim();
+            if (payload.Length == 0) continue;
+            if (payload == "[DONE]") break;
+            if (!gotFirst && (payload.Contains("\"content\":", StringComparison.Ordinal) || payload.Contains("\"tool_calls\":", StringComparison.Ordinal)))
+            {
+                gotFirst = true;
+                LastTtftMs = reqSw.Elapsed.TotalMilliseconds;
+            }
+            payloads.Add(payload);
+        }
+        if (!gotFirst) LastTtftMs = reqSw.Elapsed.TotalMilliseconds;
+        return AssembleSse(payloads);
     }
 
     /// <summary>What a refusal means in plain words. The service's own message is kept short, and a key never appears in it.</summary>
