@@ -99,7 +99,7 @@ public static class Tools
         string Absent(JsonElement e) => e.Str("app") is { Length: > 0 } n ? $"{n} has no open window. Call app_open first, then try again." : "No window is open.";
         async Task<string> PressIt(Target t, string app, CancellationToken c)
         {
-            run.Presses++; run.On(t.Window); var r = await Act("input.act", new { app, press = t.Name }, $"Press “{(t.Name.Length > 60 ? t.Name[..58] + "…" : t.Name)}” in {app}", x => k.Hands.Press(t, x), c, named: Asked(t.Name, t.Kind));
+            run.Presses++; run.On(t.Window); var r = await Act("input.act", new { app, press = t.Name }, $"Press “{(t.Name.Length > 60 ? t.Name[..58] + "…" : t.Name)}” in {app}", x => k.Hands.Press(t, x), c, named: Asked(t.Name, t.Kind), forceAsk: Onscreen.Grave(t.Name, t.Kind));
             if (r.StartsWith("Waiting") || r.StartsWith("NOT DONE")) return r;
             var verify = await AutoVerify($"press {t.Name}", c);
             return Desk.Working() is { } w ? $"{r} The window now shows “{w.Title}”.{verify}" : r + verify;
@@ -197,7 +197,7 @@ public static class Tools
                 if (e.Num("number") is { } at) { if (await Task.Run(() => k.Hands.Numbered((int)at), c) is { } one) return await PressIt(one, Desk.Name(Desk.Of(one.Window)), c); if (n.Length == 0 && !hasCoords) return "That number no longer matches the screen. Call screen_look again and use the new number."; }
                 if (n.Length > 0)
                 {
-                    if (f == null || Onscreen.Risky(n, "button")) return await Act("input.act", new { app, press = n }, $"Press “{n}” in {app}", t => k.Hands.Press(n, f?.Handle ?? 0, t), c);
+                    if (f == null || Onscreen.Risky(n, "button")) return await Act("input.act", new { app, press = n }, $"Press “{n}” in {app}", t => k.Hands.Press(n, f?.Handle ?? 0, t), c, forceAsk: Onscreen.Grave(n, "button"));
                     if (Desk.Front()?.Handle != f.Handle) await Desk.Focus(f.Handle, c); var (t, others, _) = await k.Hands.Hunt(n, f.Handle, 4, c);
                     if (t != null) return await PressIt(t, app, c);
                     if (!hasCoords)

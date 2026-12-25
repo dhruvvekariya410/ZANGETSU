@@ -306,4 +306,26 @@ public class ServiceTests : IDisposable
         Assert.Contains("auto-verify", _mind.Saw[2]);
         Assert.Equal("Pressing shortcut", Tools.Doing("press_hotkey"));
     }
+
+    [Fact] public void Autonomous_mode_allows_screen_clicks_in_bankai_while_preserving_safety_boundaries()
+    {
+        // Default Balanced mode still asks for tainted model input.act.
+        k.Settings.Set("autonomy", "balanced", Origin.Owner);
+        Assert.Equal(Verdict.Ask, k.Guardian.Evaluate(new("input.act", new { app = "Chrome", x = 300, y = 400 }, Origin.Model, "test", "Click", Tainted: true)).Verdict);
+
+        // Autonomous (pre-authorized) mode in BANKAI allows routine screen clicks even after screen_look taints the turn.
+        k.Settings.Set("autonomy", "autonomous", Origin.Owner);
+        Assert.Equal(Verdict.Allow, k.Guardian.Evaluate(new("input.act", new { app = "Chrome", x = 300, y = 400 }, Origin.Model, "test", "Click", Tainted: true)).Verdict);
+
+        // Critical safety boundaries MUST still block or ask even in Autonomous mode.
+        Assert.Equal(Verdict.Ask, k.Guardian.Evaluate(new("input.act", new { app = "WhatsApp", keys = "enter" }, Origin.Model, "test", "Send", Tainted: true, ForceAsk: true)).Verdict);
+        Assert.Equal(Verdict.Ask, k.Guardian.Evaluate(new("mail.send", new { to = "a@b.com" }, Origin.Model, "test", "Send mail", Tainted: true)).Verdict);
+        Assert.Equal(Verdict.Deny, k.Guardian.Evaluate(new("input.act", new { app = "Chrome" }, Origin.External, "page", "Injected")).Verdict);
+
+        k.Guardian.SetGrant("input.act", "bitwarden", "never", Origin.Owner);
+        Assert.Equal(Verdict.Deny, k.Guardian.Evaluate(new("input.act", new { app = "Bitwarden", x = 10, y = 10 }, Origin.Model, "test", "Click", Tainted: true)).Verdict);
+
+        k.Guardian.EmergencyStop("test");
+        Assert.Equal(Verdict.Deny, k.Guardian.Evaluate(new("input.act", new { app = "Chrome", x = 300, y = 400 }, Origin.Model, "test", "Click", Tainted: true)).Verdict);
+    }
 }
