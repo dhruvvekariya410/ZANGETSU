@@ -112,12 +112,19 @@ public sealed class Conversation : IVoice, IDisposable
     bool Mic_(bool on) { lock (_micGate) { if (on == _mic.Running) return false; if (on) { _ears ??= Make(); _ears.EnableWake(_wake); _ears.Reset(); _mic.Start(); } else { _mic.Stop(); } } k.Pipe.Broadcast("mic", new { open = _mic.Running }); return true; }
     Ears Make() { var e = new Ears(k.Settings.Get("voice.denoise", "auto") == "on", (float)k.Settings.Number("voice.pause", .55)); e.Started += Began; e.Paused += Guess; e.Resumed += () => { _early?.Cts.Cancel(); _early = null; }; e.Finished += Ended; e.Woken += Woke; return e; }
 
+    public const int SpeakerEchoGateMs = 450;
     DateTime _echoHoldUntil;
-    bool SuppressEcho =>
+    public bool SuppressEcho =>
         EffectiveAudioMode() == "speaker"
         && k.Settings.Flag("voice.suppressEcho", true)
-        && !_mic.Echo
-        && (State == Talk.Speaking || _out.Playing || DateTime.UtcNow < _echoHoldUntil);
+        && (!_mic.Echo || k.Settings.Flag("voice.speakerStrictGate", true))
+        && (State == Talk.Speaking || _out.Playing || _replying || DateTime.UtcNow < _echoHoldUntil);
+
+    void ClearEchoBuffers()
+    {
+        lock (_past) _past.Clear();
+        Interlocked.Exchange(ref _held, null);
+    }
 
     void Listening()
     {
@@ -125,10 +132,17 @@ public sealed class Conversation : IVoice, IDisposable
             try
             {
                 var speakerMode = EffectiveAudioMode() == "speaker";
-                if (speakerMode && (State == Talk.Speaking || _out.Playing)) _echoHoldUntil = DateTime.UtcNow.AddMilliseconds(150);
-                if (SuppressEcho) { _echo = Math.Max(_echo * .995f, _out.Level * .5f); continue; }
+                if (speakerMode && (State == Talk.Speaking || _out.Playing || _replying))
+                    _echoHoldUntil = DateTime.UtcNow.AddMilliseconds(SpeakerEchoGateMs);
+                if (SuppressEcho)
+                {
+                    _echo = Math.Max(_echo * .995f, _out.Level * .5f);
+                    // Discard speaker echo from both pre-roll and queued Live buffers so it never replays after the gate opens.
+                    ClearEchoBuffers();
+                    continue;
+                }
                 var rms = 0f; foreach (var x in f) rms += x * x; rms = MathF.Sqrt(rms / f.Length); Level(rms, false);
-                _past.Enqueue(f); while (_past.Count > PreRollFrames) _past.Dequeue();
+                lock (_past) { _past.Enqueue(f); while (_past.Count > PreRollFrames) _past.Dequeue(); }
                 _ears?.EnableWake(_wake); _ears?.Hear(f);
                 if (_live is { Open: true } l && State is not (Talk.Off or Talk.Waiting)) { var held = Interlocked.Exchange(ref _held, null) ?? []; if (held.Count == 0 || held[^1] != f) held.Add(f); foreach (var x in held) _ = l.Hear(x).ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted); }
                 else if (_held is { } h && (h.Count == 0 || h[^1] != f)) { h.Add(f); if (h.Count > 15 * Mic.Rate / Mic.Frame) h.RemoveAt(0); }
@@ -144,7 +158,7 @@ public sealed class Conversation : IVoice, IDisposable
         if (State is Talk.Listening or Talk.UserSpeaking or Talk.Thinking or Talk.ToolRunning || !_wake) return;
         if (State == Talk.Speaking && EffectiveAudioMode() == "speaker" && !_mic.Echo && DateTime.UtcNow - _speechAt > TimeSpan.FromSeconds(1.9)) { Log.Info("heard the name while talking; it may have been my own voice, so I carried on"); return; }
         if (k.Attention.Mode(k.Presence).Mode is (Quiet.Meeting or Quiet.Recording or Quiet.Privacy) and var quiet) { Log.Info($"heard the name, but {quiet} mode is on"); return; }
-        Log.Info("heard the name"); _held = [.. _past]; _wokenNow = _named = true; _wokeAt = DateTime.UtcNow; _wakeMs = 0; if (State == Talk.Speaking) Hush(); Task.Run(Listen);
+        Log.Info("heard the name"); lock (_past) _held = [.. _past]; _wokenNow = _named = true; _wokeAt = DateTime.UtcNow; _wakeMs = 0; if (State == Talk.Speaking) Hush(); Task.Run(Listen);
     }
     void Began()
     {
@@ -152,7 +166,7 @@ public sealed class Conversation : IVoice, IDisposable
         if (_wokeAt != default && _wakeMs == 0) _wakeMs = (DateTime.UtcNow - _wokeAt).TotalMilliseconds;
         _until = DateTime.UtcNow.AddSeconds(FollowUpSeconds);
         var allowCloudNow = AlwaysListen && State is Talk.Listening or Talk.UserSpeaking && (!_wake || DateTime.UtcNow <= _until);
-        if (allowCloudNow && _live?.Open != true && Cloud && DateTime.UtcNow > _rest) { _held = [.. _past]; _ = Task.Run(Live); }
+        if (allowCloudNow && _live?.Open != true && Cloud && DateTime.UtcNow > _rest) { lock (_past) _held = [.. _past]; _ = Task.Run(Live); }
         if (State == Talk.Listening) Set(Talk.UserSpeaking);
         if (State is Talk.Thinking or Talk.ToolRunning && _busy) { _turn.Cancel(); return; }
         if (State != Talk.Speaking) return;
@@ -437,6 +451,11 @@ public sealed class Conversation : IVoice, IDisposable
                 {
                     Settle(); if (_eye) return;
                     _lastLiveActivityAt = DateTime.UtcNow;
+                    if (EffectiveAudioMode() == "speaker")
+                    {
+                        _echoHoldUntil = DateTime.UtcNow.AddMilliseconds(SpeakerEchoGateMs);
+                        ClearEchoBuffers();
+                    }
                     if (_replying == false)
                     {
                         _replying = true;
@@ -447,7 +466,7 @@ public sealed class Conversation : IVoice, IDisposable
                 };
                 l.Interrupted += () =>
                 {
-                    Pause(); _out.Cut(); _replying = _calling = false; _echoHoldUntil = DateTime.MinValue;
+                    Pause(); _out.Cut(); _replying = _calling = false; _echoHoldUntil = EffectiveAudioMode() == "speaker" ? DateTime.UtcNow.AddMilliseconds(SpeakerEchoGateMs) : DateTime.MinValue;
                     _lastLiveActivityAt = DateTime.UtcNow;
                     if (_said.Length > 0) k.Pipe.Broadcast("caption", new { who = "zangetsu", text = _said, turn = _zangetsuTurn, final = true, more = false });
                     _said = ""; Interlocked.Increment(ref _zangetsuTurn); _until = DateTime.UtcNow.AddSeconds(FollowUpSeconds); Set(Talk.UserSpeaking);
@@ -488,10 +507,15 @@ public sealed class Conversation : IVoice, IDisposable
                     _heard = _said = ""; _run.Turn(); _piece++; Spoken(heard, eye && said.Length == 0 ? "(Sharingan)" : said);
                     if (!eye && !_checked && heard.Length > 0 && ask == null && _run.Verified + _run.Failed == _acts && Assistant.Claims(said) && !Regex.IsMatch(heard, @"^\s*(did|have|has|had|what|when|which|why|kya|क्या)\b", RegexOptions.IgnoreCase)) { _checked = true; _run.Words = heard; Log.Info("voice claimed without acting; told so"); _ = l.Tell("[Check by ZANGETSU's own system, not from the owner] You said you did something, but no tool ran, so nothing happened. Call the right tool for the owner's last request now. If none fits, tell them plainly that it has not been done."); }
                     if (_tour != null) { Onward(); return; }
-                    // Start follow-up silence countdown AFTER ZANGETSU finishes speaking.
+                    // Start follow-up silence countdown AFTER ZANGETSU finishes speaking, keeping the 450ms speaker tail gated.
                     _ = _out.Drained().ContinueWith(_ =>
                     {
-                        _echoHoldUntil = DateTime.MinValue;
+                        if (EffectiveAudioMode() == "speaker")
+                        {
+                            _echoHoldUntil = DateTime.UtcNow.AddMilliseconds(SpeakerEchoGateMs);
+                            ClearEchoBuffers();
+                        }
+                        else _echoHoldUntil = DateTime.MinValue;
                         _until = DateTime.UtcNow.AddSeconds(FollowUpSeconds);
                         if (State == Talk.Speaking && !_replying) Set(Talk.Listening);
                     });

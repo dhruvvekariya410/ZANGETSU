@@ -328,4 +328,53 @@ public class ServiceTests : IDisposable
         k.Guardian.EmergencyStop("test");
         Assert.Equal(Verdict.Deny, k.Guardian.Evaluate(new("input.act", new { app = "Chrome", x = 300, y = 400 }, Origin.Model, "test", "Click", Tainted: true)).Verdict);
     }
+
+    sealed class EchoStubMic(bool echo) : Zangetsu.Voice.IMic
+    {
+        public event Action<float[]>? Heard { add { } remove { } }
+        public bool Running => true;
+        public bool Echo => echo;
+        public string Name => "stub-mic";
+        public void Start() { }
+        public void Stop() { }
+        public void Dispose() { }
+    }
+
+    [Fact] public void Speaker_mode_enforces_strict_echo_gate_even_when_aec_reports_active_and_earphones_stays_full_duplex()
+    {
+        Assert.Equal(450, Zangetsu.Voice.Conversation.SpeakerEchoGateMs);
+        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var stateProp = typeof(Zangetsu.Voice.Conversation).GetProperty("State")!;
+        var holdField = typeof(Zangetsu.Voice.Conversation).GetField("_echoHoldUntil", flags)!;
+
+        // Even when the mic reports Echo == true, Speaker mode keeps the strict half-duplex gate ON by default.
+        using var voice = new Zangetsu.Voice.Conversation(k, mic: new EchoStubMic(echo: true));
+        k.Settings.Set("voice.audioMode", "speaker", Origin.Owner);
+        k.Settings.Set("voice.suppressEcho", "true", Origin.Owner);
+        k.Settings.Set("voice.speakerStrictGate", "true", Origin.Owner);
+
+        stateProp.SetValue(voice, Zangetsu.Voice.Talk.Speaking);
+        Assert.True(voice.SuppressEcho);
+
+        // Acoustic tail hold keeps the gate shut after State returns to Listening.
+        stateProp.SetValue(voice, Zangetsu.Voice.Talk.Listening);
+        holdField.SetValue(voice, DateTime.UtcNow.AddMilliseconds(Zangetsu.Voice.Conversation.SpeakerEchoGateMs));
+        Assert.True(voice.SuppressEcho);
+
+        // Once the tail expires, listening resumes normally.
+        holdField.SetValue(voice, DateTime.UtcNow.AddMilliseconds(-50));
+        Assert.False(voice.SuppressEcho);
+
+        // Opting out of strict gate respects verified AEC (_mic.Echo == true).
+        k.Settings.Set("voice.speakerStrictGate", "false", Origin.Owner);
+        stateProp.SetValue(voice, Zangetsu.Voice.Talk.Speaking);
+        Assert.False(voice.SuppressEcho);
+
+        // Earphones mode stays full-duplex (hot mic) even while speaking and strict gate is enabled.
+        k.Settings.Set("voice.speakerStrictGate", "true", Origin.Owner);
+        k.Settings.Set("voice.audioMode", "earphones", Origin.Owner);
+        stateProp.SetValue(voice, Zangetsu.Voice.Talk.Speaking);
+        holdField.SetValue(voice, DateTime.UtcNow.AddMilliseconds(Zangetsu.Voice.Conversation.SpeakerEchoGateMs));
+        Assert.False(voice.SuppressEcho);
+    }
 }

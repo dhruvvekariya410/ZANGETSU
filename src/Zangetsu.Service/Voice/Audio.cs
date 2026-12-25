@@ -191,15 +191,22 @@ public static class LinuxAec
             var (kc2, k2, _) = Zangetsu.Hands.PlatformInfo.Run("pactl", ["list", "sinks", "short"], 2000);
             Source = FindAecName(sc2 == 0 ? s2 : "");
             Sink = FindAecName(kc2 == 0 ? k2 : "");
-            if (Source != null)
+            if (Source != null && Sink != null)
             {
-                Status = $"loaded ({Source}{(Sink != null ? " / " + Sink : "")})";
+                Status = $"loaded ({Source} / {Sink})";
                 return true;
+            }
+            if (Source != null && Sink == null)
+            {
+                Status = "partial (AEC source without sink — strict speaker gate active)";
+                return false;
             }
         }
         Status = $"unavailable ({(r.Err.Length > 0 ? r.Err : "module-echo-cancel failed to load")})";
         return false;
     }
+
+    public static bool HasVerifiedPair => Source != null && Sink != null;
 
     static string? FindAecName(string shortList)
     {
@@ -308,7 +315,7 @@ public sealed class Mic(Func<string?> device) : IMic
         var target = device();
         if (string.IsNullOrEmpty(target) && LinuxAec.EnsureLoaded() && LinuxAec.Source != null)
             target = LinuxAec.Source;
-        Echo = IsEchoCancelledSource(target);
+        Echo = IsEchoCancelledSource(target) && LinuxAec.HasVerifiedPair;
         if (pw != null)
         {
             foreach (var a in new[] { "--record", "--rate", Rate.ToString(), "--channels", "1", "--format", "s16", "-" }) psi.ArgumentList.Add(a);
@@ -317,7 +324,7 @@ public sealed class Mic(Func<string?> device) : IMic
         }
         else
         {
-            foreach (var a in new[] { "--raw", $"--rate={Rate}", "--channels=1", "--format=s16le" }) psi.ArgumentList.Add(a);
+            foreach (var a in new[] { "--raw", $"--rate={Rate}", "--channels=1", "--format=s16le", "--latency-msec=60" }) psi.ArgumentList.Add(a);
             if (!string.IsNullOrEmpty(target)) psi.ArgumentList.Add($"--device={target}");
             Name = target ?? "PulseAudio default";
         }
@@ -379,7 +386,7 @@ public sealed class Speaker(Func<string?> device, Func<double> volume) : ISpeake
             var target = device();
             if (string.IsNullOrEmpty(target) && LinuxAec.Sink != null) target = LinuxAec.Sink;
             if (pw != null) { foreach (var a in new[] { "--playback", "--rate", Rate.ToString(), "--channels", "1", "--format", "s16", "-" }) psi.ArgumentList.Add(a); if (!string.IsNullOrEmpty(target)) { psi.ArgumentList.Add("--target"); psi.ArgumentList.Add(target); } }
-            else { foreach (var a in new[] { "--raw", $"--rate={Rate}", "--channels=1", "--format=s16le" }) psi.ArgumentList.Add(a); if (!string.IsNullOrEmpty(target)) psi.ArgumentList.Add($"--device={target}"); }
+            else { foreach (var a in new[] { "--raw", $"--rate={Rate}", "--channels=1", "--format=s16le", "--latency-msec=60" }) psi.ArgumentList.Add(a); if (!string.IsNullOrEmpty(target)) psi.ArgumentList.Add($"--device={target}"); }
             p = System.Diagnostics.Process.Start(psi); if (p == null) return;
             var buf = new byte[1200]; var quiet = 0;
             while (true)
