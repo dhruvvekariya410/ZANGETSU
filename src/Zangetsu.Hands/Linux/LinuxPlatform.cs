@@ -869,7 +869,7 @@ public sealed class HandsService(IPointer? pointer = null)
         finally { EndPointerAction(); }
     }
 
-    public static Outcome ClickAt(int x, int y, int button = 1, nint window = 0)
+    public static Outcome ClickAt(int x, int y, int button = 1, nint window = 0, int repeat = 1)
     {
         if (GuardWindow(window) is { } blocked) return new(false, blocked);
         if (Desk.IsPointInOwnWindow(x, y)) return new(false, "That point is inside ZANGETSU's own window; only you can press things there.");
@@ -877,7 +877,10 @@ public sealed class HandsService(IPointer? pointer = null)
         BeginPointerAction(x, y);
         try
         {
-            var r = PlatformInfo.Run("xdotool", ["mousemove", "--sync", x.ToString(), y.ToString(), "click", button.ToString()]);
+            var args = repeat > 1
+                ? new[] { "mousemove", "--sync", x.ToString(), y.ToString(), "click", "--repeat", Math.Clamp(repeat, 1, 3).ToString(), "--delay", "60", button.ToString() }
+                : new[] { "mousemove", "--sync", x.ToString(), y.ToString(), "click", button.ToString() };
+            var r = PlatformInfo.Run("xdotool", args);
             return r.Code == 0 ? new(true, $"Clicked at ({x}, {y}).", true) : new(false, r.Err);
         }
         finally { EndPointerAction(); }
@@ -887,7 +890,7 @@ public sealed class HandsService(IPointer? pointer = null)
     {
         if (!PlatformInfo.IsX11) return (null, []);
         var appName = window != 0 ? Desk.Of(window).App : "";
-        var a11y = await LinuxVision.A11yTreeAsync(appName, 100, c);
+        var a11y = await LinuxVision.A11yTreeAsync(appName, 140, c);
         if (a11y.Count > 0)
         {
             var targets = a11y

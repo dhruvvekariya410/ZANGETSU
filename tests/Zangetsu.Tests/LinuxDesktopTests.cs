@@ -243,9 +243,13 @@ public sealed class LinuxDesktopTests
         var html = File.ReadAllText(Path.Combine(root!, "src", "Zangetsu.Cli", "ui", "index.html"));
 
         Assert.Contains("def shutdown_all(", appPy, StringComparison.Ordinal);
-        Assert.Contains("win.connect(\"destroy\", on_destroy)", appPy, StringComparison.Ordinal);
+        Assert.Contains("def _pkill_leftovers(", appPy, StringComparison.Ordinal);
+        Assert.Contains("view.terminate_web_process()", appPy, StringComparison.Ordinal);
+        Assert.Contains("win.connect(\"delete-event\", close_app)", appPy, StringComparison.Ordinal);
+        Assert.Contains("win.connect(\"destroy\", close_app)", appPy, StringComparison.Ordinal);
         Assert.Contains("keep_background_enabled()", appPy, StringComparison.Ordinal);
         Assert.Contains("if (name == \"quit\")", uiCs, StringComparison.Ordinal);
+        Assert.Contains("HadSseClient", uiCs, StringComparison.Ordinal);
         Assert.Contains("stop.Cancel()", uiCs, StringComparison.Ordinal);
         Assert.Contains("id=\"btn-quit-app\"", html, StringComparison.Ordinal);
         Assert.Contains("id=\"chk-keep-bg\"", html, StringComparison.Ordinal);

@@ -66,6 +66,8 @@ static class UiServer
     static volatile string? LastSceneJson;
     static volatile string? LastGuideAtJson;
     static volatile int LastHalted = -1;
+    static volatile bool HadSseClient;
+    static long SseEmptySinceTicks;
 
     public static async Task<int> Serve(string[] args)
     {
@@ -90,6 +92,7 @@ static class UiServer
 
         // Start ZangetsuCore alongside the UI if it lives in the same folder and isn't already running.
         using var pipe = new PipeClient();
+        Process? coreProc = null;
         var connected = await TryConnect(pipe, 800);
         if (!connected && autoCore)
         {
@@ -98,7 +101,7 @@ static class UiServer
             {
                 try
                 {
-                    Process.Start(new ProcessStartInfo(coreExe) { UseShellExecute = false, CreateNoWindow = true })?.Dispose();
+                    coreProc = Process.Start(new ProcessStartInfo(coreExe) { UseShellExecute = false, CreateNoWindow = true });
                     for (var i = 0; i < 20 && !connected; i++)
                     {
                         await Task.Delay(250, stop.Token);
@@ -119,6 +122,9 @@ static class UiServer
         }
         // Mode stays strictly owned by ZangetsuCore; never reset mode on UI/SSE reconnect.
         _ = forceStandby;
+        HadSseClient = false;
+        Interlocked.Exchange(ref SseEmptySinceTicks, 0);
+        var autoQuitTriggered = false;
 
         pipe.Event += (name, data) =>
         {
@@ -150,6 +156,54 @@ static class UiServer
 
         if (openBrowser) TryOpenBrowser(prefix);
 
+        // If the cockpit window closes (native GTK, WebView2, or --app browser fallback) and no SSE client reconnects within 3.5s,
+        // stop ZangetsuCore and exit unless ui.keepBackground is explicitly enabled.
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (!stop.IsCancellationRequested)
+                {
+                    await Task.Delay(500, stop.Token);
+                    if (!HadSseClient || !SseClients.IsEmpty) continue;
+                    var emptySince = Interlocked.Read(ref SseEmptySinceTicks);
+                    if (emptySince == 0 || Environment.TickCount64 - emptySince < 3500) continue;
+                    if (Environment.GetEnvironmentVariable("ZANGETSU_KEEP_BACKGROUND") == "1")
+                    {
+                        Interlocked.Exchange(ref SseEmptySinceTicks, 0);
+                        HadSseClient = false;
+                        continue;
+                    }
+                    var keepBg = false;
+                    if (pipe.IsConnected)
+                    {
+                        try
+                        {
+                            var settings = await pipe.Call("settings", new { }, 1500);
+                            keepBg = string.Equals(settings.Str("ui.keepBackground"), "true", StringComparison.OrdinalIgnoreCase);
+                        }
+                        catch (Exception) { }
+                    }
+                    if (keepBg)
+                    {
+                        Interlocked.Exchange(ref SseEmptySinceTicks, 0);
+                        HadSseClient = false;
+                        continue;
+                    }
+                    // Double-check nobody reconnected during settings query.
+                    if (!SseClients.IsEmpty) continue;
+                    autoQuitTriggered = true;
+                    if (pipe.IsConnected)
+                    {
+                        try { await pipe.Call("quit", new { reason = "ui_closed" }, 2000); } catch (Exception) { }
+                    }
+                    stop.Cancel();
+                    break;
+                }
+            }
+            catch (OperationCanceledException) { }
+        });
+
         _ = Task.Run(() =>
         {
             stop.Token.WaitHandle.WaitOne();
@@ -170,6 +224,16 @@ static class UiServer
         {
             foreach (var w in SseClients.Values) { try { w.Dispose(); } catch (Exception) { } }
             SseClients.Clear();
+            if (autoQuitTriggered && coreProc != null)
+            {
+                try
+                {
+                    if (!coreProc.HasExited && !coreProc.WaitForExit(1500))
+                        coreProc.Kill(true);
+                }
+                catch (Exception) { }
+            }
+            coreProc?.Dispose();
         }
         return 0;
     }
@@ -820,6 +884,8 @@ static class UiServer
         var writer = new StreamWriter(res.OutputStream, new UTF8Encoding(false)) { AutoFlush = true };
         var id = Guid.NewGuid();
         SseClients[id] = writer;
+        HadSseClient = true;
+        Interlocked.Exchange(ref SseEmptySinceTicks, 0);
         try
         {
             await writer.WriteAsync($"event: core.link\ndata: {Json.Write(new { connected = pipe.IsConnected })}\n\n");
@@ -836,6 +902,7 @@ static class UiServer
         finally
         {
             SseClients.TryRemove(id, out _);
+            if (SseClients.IsEmpty) Interlocked.Exchange(ref SseEmptySinceTicks, Environment.TickCount64);
             try { writer.Dispose(); } catch (Exception) { }
             try { res.Close(); } catch (Exception) { }
         }

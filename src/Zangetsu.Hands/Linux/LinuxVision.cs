@@ -31,14 +31,15 @@ public sealed record VisionCapture(
     string JpegBase64,
     int JpegBytes,
     string Sha1,
-    List<VisionWindowInfo> Windows)
+    List<VisionWindowInfo> Windows,
+    List<A11yElement>? A11y = null)
 {
     public VisionCoords.CaptureBox Box => new(CapX, CapY, CaptureW, CaptureH, ImageW, ImageH);
     public string DataUrl => JpegBase64.Length > 0 ? $"data:image/jpeg;base64,{JpegBase64}" : "";
     public byte[] JpegBytesRaw() => JpegBase64.Length > 0 ? Convert.FromBase64String(JpegBase64) : [];
 }
 
-public sealed record A11yElement(string App, string Kind, string Name, int X, int Y, int W, int H, bool IsPassword, bool Focused);
+public sealed record A11yElement(string App, string Kind, string Name, int X, int Y, int W, int H, bool IsPassword, bool Focused, int CyNorm = 0, int CxNorm = 0, string Value = "");
 
 /// <summary>
 /// Persistent client for scripts/zangetsu-vision.py (stdin/stdout JSON lines).
@@ -149,14 +150,39 @@ public static class LinuxVision
         }
     }
 
-    public static async Task<VisionCapture> CaptureAsync(int maxWidth = 1280, int quality = 70, bool shm = true, CancellationToken c = default)
+    static List<A11yElement> ParseElements(JsonElement d)
+    {
+        var list = new List<A11yElement>();
+        if (d.TryGetProperty("elements", out var arr) && arr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in arr.EnumerateArray())
+            {
+                list.Add(new(
+                    item.Str("app") ?? "",
+                    item.Str("kind") ?? "control",
+                    item.Str("name") ?? "",
+                    (int)(item.Num("x") ?? 0),
+                    (int)(item.Num("y") ?? 0),
+                    (int)(item.Num("w") ?? 0),
+                    (int)(item.Num("h") ?? 0),
+                    item.Bool("password") == true,
+                    item.Bool("focused") == true,
+                    (int)(item.Num("cyNorm") ?? 0),
+                    (int)(item.Num("cxNorm") ?? 0),
+                    item.Str("value") ?? ""));
+            }
+        }
+        return list;
+    }
+
+    public static async Task<VisionCapture> CaptureAsync(int maxWidth = 1280, int quality = 70, bool shm = true, CancellationToken c = default, bool includeA11y = false, int a11yLimit = 40)
     {
         var sw = Stopwatch.StartNew();
         if (!PlatformInfo.IsX11)
         {
             return new(false, false, $"Fast screen capture requires X11 (current session: {PlatformInfo.Session}).", sw.Elapsed.TotalMilliseconds, "none", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "", "", "", 0, "", []);
         }
-        var el = await RequestAsync(new { op = "capture", maxWidth, quality, shm }, 5000, c);
+        var el = await RequestAsync(new { op = "capture", maxWidth, quality, shm, includeA11y, a11yLimit }, 5500, c);
         if (el is not { ValueKind: JsonValueKind.Object } d)
         {
             return new(false, false, "Persistent vision helper did not respond. Check python3-pil and X11 DISPLAY.", sw.Elapsed.TotalMilliseconds, "none", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "", "", "", 0, "", []);
@@ -168,6 +194,8 @@ public static class LinuxVision
             foreach (var w in wa.EnumerateArray())
                 wins.Add(new((nint)(long)(w.Num("handle") ?? 0), w.Str("app") ?? "", w.Str("title") ?? ""));
         }
+
+        List<A11yElement>? a11y = includeA11y && d.TryGetProperty("elements", out _) ? ParseElements(d) : null;
 
         var cap = new VisionCapture(
             Ok: d.Bool("ok") == true,
@@ -192,7 +220,8 @@ public static class LinuxVision
             JpegBase64: d.Str("jpegB64") ?? "",
             JpegBytes: (int)(d.Num("jpegBytes") ?? 0),
             Sha1: d.Str("sha1") ?? "",
-            Windows: wins);
+            Windows: wins,
+            A11y: a11y);
 
         LastCaptureMs = cap.Ms;
         if (cap.Ok) _lastCapture = cap;
@@ -201,26 +230,9 @@ public static class LinuxVision
 
     public static async Task<List<A11yElement>> A11yTreeAsync(string appFilter = "", int limit = 80, CancellationToken c = default)
     {
-        var el = await RequestAsync(new { op = "a11y_tree", app = appFilter, limit }, 3500, c);
+        var el = await RequestAsync(new { op = "a11y_tree", app = appFilter, limit, screenW = _lastCapture?.ScreenW ?? 0, screenH = _lastCapture?.ScreenH ?? 0 }, 3500, c);
         if (el is not { ValueKind: JsonValueKind.Object } d || d.Bool("ok") != true) return [];
-        var list = new List<A11yElement>();
-        if (d.TryGetProperty("elements", out var arr) && arr.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var item in arr.EnumerateArray())
-            {
-                list.Add(new(
-                    item.Str("app") ?? "",
-                    item.Str("kind") ?? "control",
-                    item.Str("name") ?? "",
-                    (int)(item.Num("x") ?? 0),
-                    (int)(item.Num("y") ?? 0),
-                    (int)(item.Num("w") ?? 0),
-                    (int)(item.Num("h") ?? 0),
-                    item.Bool("password") == true,
-                    item.Bool("focused") == true));
-            }
-        }
-        return list;
+        return ParseElements(d);
     }
 
     public static bool IsFocusedPasswordSync()

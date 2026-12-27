@@ -106,13 +106,14 @@ public interface ISpeaker : IDisposable { void Play(float[] samples); void Cut()
 /// <summary>Speech output at 24 kHz with 60 ms of buffering, so an interruption is silent almost at once.</summary>
 public sealed class Speaker(Func<string?> device, Func<double> volume) : ISpeaker
 {
-    public const int Rate = 24000; readonly Queue<float> _q = new(); readonly object _gate = new(); Thread? _t; volatile bool _run; TaskCompletionSource _drained = Done();
+    public const int Rate = 24000; readonly Queue<float> _q = new(); readonly object _gate = new(); Thread? _t; volatile bool _run, _disposed; TaskCompletionSource _drained = Done();
     static TaskCompletionSource Done() { var t = new TaskCompletionSource(); t.SetResult(); return t; }
     public bool Playing { get { lock (_gate) return _q.Count > 0 || !_drained.Task.IsCompleted; } } public float Level { get; private set; } public event Action<float>? Levelled; public bool Duck { get; set; }
     public Task Drained() { lock (_gate) return _drained.Task; }
     public double Queued { get { lock (_gate) return _q.Count / (double)Rate; } }
     public void Play(float[] s)
     {
+        if (_disposed) return;
         lock (_gate) { if (_drained.Task.IsCompleted) _drained = new(TaskCreationOptions.RunContinuationsAsynchronously); foreach (var x in s) _q.Enqueue(x); if (_run) return; _run = true; }
         _t = new Thread(Loop) { IsBackground = true, Priority = ThreadPriority.AboveNormal, Name = "speaker" }; _t.SetApartmentState(ApartmentState.MTA); _t.Start();
     }
@@ -124,9 +125,9 @@ public sealed class Speaker(Func<string?> device, Func<double> volume) : ISpeake
         try
         {
             var (c, _) = Wasapi.Open(0, Rate, 60, device()); using var ev = new AutoResetEvent(false); c.SetEvent(ev.SafeWaitHandle.DangerousGetHandle()); c.GetBufferSize(out var size); var r = Wasapi.Service<Wasapi.IRender>(c); Marshal.ThrowExceptionForHR(c.Start()); var quiet = 0; var buf = new short[size]; float duck = 1;
-            while (true)
+            while (!_disposed)
             {
-                ev.WaitOne(100); c.GetPadding(out var used); var n = (int)(size - used); if (n <= 0) continue; double e = 0; int got = 0; var v = (float)Math.Clamp(volume(), 0, 1);
+                ev.WaitOne(100); if (_disposed) break; c.GetPadding(out var used); var n = (int)(size - used); if (n <= 0) continue; double e = 0; int got = 0; var v = (float)Math.Clamp(volume(), 0, 1);
                 lock (_gate) { for (; got < n && _q.Count > 0; got++) { duck += ((Duck ? .25f : 1) - duck) * .002f; var x = _q.Dequeue() * v * duck; e += x * x; buf[got] = (short)(Math.Clamp(x, -1, 1) * 32767); } if (got == 0 && quiet >= size && !_drained.Task.IsCompleted) _drained.TrySetResult(); }
                 Array.Clear(buf, got, n - got); if (r.Get((uint)n, out var p) != 0) throw new COMException("The speakers went away."); Marshal.Copy(buf, 0, p, n); r.Release((uint)n, 0);
                 Level = got > 0 ? (float)Math.Sqrt(e / got) : 0; Levelled?.Invoke(Level); quiet = got > 0 ? 0 : quiet + n;
@@ -134,9 +135,10 @@ public sealed class Speaker(Func<string?> device, Func<double> volume) : ISpeake
             }
             c.Stop();
         }
-        catch (Exception e) { Log.Error("speaker", e); lock (_gate) { _run = false; _q.Clear(); _drained.TrySetResult(); } Level = 0; }
+        catch (Exception e) { Log.Error("speaker", e); }
+        finally { lock (_gate) { _run = false; _q.Clear(); _drained.TrySetResult(); } Level = 0; }
     }
-    public void Dispose() => Cut();
+    public void Dispose() { _disposed = true; lock (_gate) { _q.Clear(); _drained.TrySetResult(); } _t?.Join(400); }
 }
 #else
 /// <summary>Linux / Zorin OS audio device discovery via PipeWire/PulseAudio (pactl).</summary>
@@ -401,7 +403,7 @@ public interface ISpeaker : IDisposable { void Play(float[] samples); void Cut()
 public sealed class Speaker(Func<string?> device, Func<double> volume) : ISpeaker
 {
     public const int Rate = 24000;
-    readonly Queue<float> _q = new(); readonly object _gate = new(); Thread? _t; volatile bool _run; TaskCompletionSource _drained = Done();
+    readonly Queue<float> _q = new(); readonly object _gate = new(); Thread? _t; System.Diagnostics.Process? _p; volatile bool _run, _disposed; TaskCompletionSource _drained = Done();
     static TaskCompletionSource Done() { var t = new TaskCompletionSource(); t.SetResult(); return t; }
     public bool Playing { get { lock (_gate) return _q.Count > 0 || !_drained.Task.IsCompleted; } }
     public float Level { get; private set; } public event Action<float>? Levelled; public bool Duck { get; set; }
@@ -410,11 +412,15 @@ public sealed class Speaker(Func<string?> device, Func<double> volume) : ISpeake
 
     public void Play(float[] s)
     {
+        if (_disposed) return;
         lock (_gate) { if (_drained.Task.IsCompleted) _drained = new(TaskCreationOptions.RunContinuationsAsynchronously); foreach (var x in s) _q.Enqueue(x); if (_run) return; _run = true; }
         _t = new Thread(Loop) { IsBackground = true, Name = "speaker" }; _t.Start();
     }
 
-    public void Cut() { lock (_gate) _q.Clear(); }
+    public void Cut()
+    {
+        lock (_gate) _q.Clear();
+    }
 
     void Loop()
     {
@@ -430,8 +436,9 @@ public sealed class Speaker(Func<string?> device, Func<double> volume) : ISpeake
             if (pw != null) { foreach (var a in new[] { "--playback", "--rate", Rate.ToString(), "--channels", "1", "--format", "s16", "-" }) psi.ArgumentList.Add(a); if (!string.IsNullOrEmpty(target)) { psi.ArgumentList.Add("--target"); psi.ArgumentList.Add(target); } }
             else { foreach (var a in new[] { "--raw", $"--rate={Rate}", "--channels=1", "--format=s16le", "--latency-msec=100" }) psi.ArgumentList.Add(a); if (!string.IsNullOrEmpty(target)) psi.ArgumentList.Add($"--device={target}"); }
             p = System.Diagnostics.Process.Start(psi); if (p == null) return;
+            lock (_gate) _p = p;
             var buf = new byte[1200]; var quiet = 0;
-            while (true)
+            while (!_disposed)
             {
                 int n = 0; double e = 0; var v = (float)Math.Clamp(volume(), 0, 1);
                 lock (_gate) { for (; n < buf.Length / 2 && _q.Count > 0; n++) { var x = _q.Dequeue() * v * (Duck ? .25f : 1f); e += x * x; BitConverter.TryWriteBytes(buf.AsSpan(n * 2), (short)(Math.Clamp(x, -1, 1) * 32767)); } if (n == 0 && quiet > 8 && !_drained.Task.IsCompleted) _drained.TrySetResult(); }
@@ -439,10 +446,24 @@ public sealed class Speaker(Func<string?> device, Func<double> volume) : ISpeake
                 else { quiet++; Level = 0; Thread.Sleep(20); if (quiet > 200) { lock (_gate) if (_q.Count == 0) { _run = false; break; } } }
             }
         }
-        catch (Exception e) { Log.Error("speaker", e); lock (_gate) { _run = false; _q.Clear(); _drained.TrySetResult(); } Level = 0; }
-        finally { try { p?.StandardInput.Close(); p?.Dispose(); } catch (Exception) { } }
+        catch (Exception e) { if (!_disposed) Log.Error("speaker", e); }
+        finally
+        {
+            lock (_gate) { _run = false; _q.Clear(); _drained.TrySetResult(); if (_p == p) _p = null; }
+            Level = 0;
+            try { if (p is { HasExited: false }) p.Kill(true); } catch (Exception) { }
+            try { p?.StandardInput.Close(); p?.Dispose(); } catch (Exception) { }
+        }
     }
 
-    public void Dispose() => Cut();
+    public void Dispose()
+    {
+        _disposed = true;
+        System.Diagnostics.Process? p;
+        lock (_gate) { _q.Clear(); _drained.TrySetResult(); p = _p; _p = null; }
+        try { if (p is { HasExited: false }) p.Kill(true); } catch (Exception) { }
+        try { p?.Dispose(); } catch (Exception) { }
+        _t?.Join(400);
+    }
 }
 #endif

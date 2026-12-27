@@ -114,6 +114,28 @@ def keep_background_enabled() -> bool:
         return False
 
 
+def _pkill_leftovers(sig: int) -> None:
+    uid = str(os.getuid())
+    patterns = [
+        "[Z]angetsuCore",
+        "[z]angetsu-cli ui",
+        "[z]angetsu-killswitch.py",
+        "[z]angetsu-pointer.py",
+        "[z]angetsu-vision.py",
+    ]
+    for pat in patterns:
+        try:
+            subprocess.run(
+                ["pkill", "-u", uid, f"-{sig}", "-f", pat],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=1.0,
+                check=False,
+            )
+        except Exception:
+            pass
+
+
 def shutdown_all(bridge_proc) -> None:
     """Cleanly stop ZangetsuCore, zangetsu-cli ui, and all child helpers when the app window is closed."""
     cli = ROOT / "dist" / "app" / "zangetsu-cli"
@@ -123,7 +145,7 @@ def shutdown_all(bridge_proc) -> None:
         except Exception:
             pass
     if bridge_proc is not None and bridge_proc.poll() is None:
-        deadline = time.time() + 1.5
+        deadline = time.time() + 1.2
         while time.time() < deadline and bridge_proc.poll() is None:
             time.sleep(0.1)
         if bridge_proc.poll() is None:
@@ -135,12 +157,18 @@ def shutdown_all(bridge_proc) -> None:
                 except Exception:
                     pass
             try:
-                bridge_proc.wait(timeout=1.5)
+                bridge_proc.wait(timeout=1.0)
             except Exception:
                 try:
                     os.killpg(os.getpgid(bridge_proc.pid), signal.SIGKILL)
                 except Exception:
                     pass
+    else:
+        time.sleep(0.4)
+    # Also sweep detached/reopened ZangetsuCore, bridge, and Python helpers so nothing keeps listening in the background.
+    _pkill_leftovers(int(signal.SIGTERM))
+    time.sleep(0.35)
+    _pkill_leftovers(int(signal.SIGKILL))
 
 
 def main() -> int:
@@ -223,25 +251,37 @@ def main() -> int:
 
     closed_cleanly = {"done": False}
 
-    def on_destroy(*_args):
+    def close_app(*_args):
         if closed_cleanly["done"]:
-            return
+            return False
         closed_cleanly["done"] = True
-        # Minimizing never triggers "destroy", so background voice keeps running while minimized.
-        # Closing the window stops ZangetsuCore + bridge + helpers unless ui.keepBackground is true.
+        # Minimizing never triggers "delete-event"/"destroy", so background voice stays active while minimized.
+        # Closing the window stops WebKit audio, ZangetsuCore, bridge, and helpers unless ui.keepBackground is true.
         if not keep_background_enabled():
+            try:
+                view.terminate_web_process()
+            except Exception:
+                pass
             shutdown_all(bridge_proc)
         Gtk.main_quit()
+        return False
 
     def on_term(*_args):
-        shutdown_all(bridge_proc)
+        if not closed_cleanly["done"]:
+            closed_cleanly["done"] = True
+            try:
+                view.terminate_web_process()
+            except Exception:
+                pass
+            shutdown_all(bridge_proc)
         Gtk.main_quit()
 
     signal.signal(signal.SIGTERM, on_term)
 
     view.load_uri(URL)
     win.add(view)
-    win.connect("destroy", on_destroy)
+    win.connect("delete-event", close_app)
+    win.connect("destroy", close_app)
     win.show_all()
     Gtk.main()
     return 0

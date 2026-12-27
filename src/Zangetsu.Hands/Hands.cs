@@ -177,11 +177,35 @@ public sealed partial class HandsService(IPointer? pointer = null)
     public async Task<Outcome> Keys(string combo, nint window = 0, CancellationToken c = default)
     {
         var names = combo.ToLowerInvariant().Split('+', StringSplitOptions.TrimEntries); var h = window != 0 ? window : Win.GetForegroundWindow(); Guard(h);
-        if (names.Contains("ctrl") && names.Contains("alt") || names.Contains("win")) return new(false, "I don't press system or approval shortcuts.");
-        var vk = names.Select(n => n switch { "ctrl" => 0x11, "shift" => 0x10, "alt" => 0x12, "enter" => 0x0D, "tab" => 9, "esc" => 0x1B, "space" => 0x20, "backspace" => 8, "delete" => 0x2E, "home" => 0x24, "end" => 0x23, "up" => 0x26, "down" => 0x28, "left" => 0x25, "right" => 0x27, "pageup" => 0x21, "plus" => 0xBB, "minus" => 0xBD, "pagedown" => 0x22, [>= 'a' and <= 'z' or >= '0' and <= '9'] => char.ToUpperInvariant(n[0]), ['f', >= '1' and <= '9'] => 0x6F + (n[1] - '0'), _ => throw new ArgumentException($"I don't know the key “{n}”.") }).Select(v => (ushort)v).ToArray();
+        if (names.Contains("ctrl") && names.Contains("alt") || names.Contains("win") || names.Contains("super") || names.Contains("meta")) return new(false, "I don't press system or approval shortcuts.");
+        var vk = names.Select(n => n switch { "ctrl" => 0x11, "shift" => 0x10, "alt" => 0x12, "enter" or "return" or "kp_enter" => 0x0D, "tab" => 9, "esc" or "escape" => 0x1B, "space" or "spacebar" => 0x20, "backspace" => 8, "delete" or "del" => 0x2E, "home" => 0x24, "end" => 0x23, "up" => 0x26, "down" => 0x28, "left" => 0x25, "right" => 0x27, "pageup" => 0x21, "plus" => 0xBB, "minus" => 0xBD, "pagedown" => 0x22, "f10" => 0x79, "f11" => 0x7A, "f12" => 0x7B, [>= 'a' and <= 'z' or >= '0' and <= '9'] => char.ToUpperInvariant(n[0]), ['f', >= '1' and <= '9'] => 0x6F + (n[1] - '0'), _ => throw new ArgumentException($"I don't know the key “{n}”.") }).Select(v => (ushort)v).ToArray();
         if (window != 0 && !await Desk.Focus(h, c)) return new(false, "I couldn't bring that window to the front.");
-        var before = Snapshot(h); var seq = vk.Select(v => Vk(v, false)).Concat(vk.Reverse().Select(v => Vk(v, true))).ToArray(); Win.SendInput((uint)seq.Length, seq, Marshal.SizeOf<Win.INPUT>()); await Task.Delay(250, c);
+        var before = Snapshot(h); var seq = vk.Select(v => Vk(v, false)).Concat(vk.Reverse().Select(v => Vk(v, true))).ToArray(); Win.SendInput((uint)seq.Length, seq, Marshal.SizeOf<Win.INPUT>()); await Task.Delay(220, c);
         return new(true, $"Pressed {combo}.", Snapshot(Win.GetForegroundWindow()) != before, new { combo });
+    }
+
+    /// <summary>Clicks screen pixel coordinates (left, double, or right) with own-window and protected-app guards.</summary>
+    public static Outcome ClickAt(int x, int y, int button = 1, nint window = 0, int repeat = 1)
+    {
+        var h = window != 0 ? window : Win.WindowFromPoint(new Point { X = x, Y = y });
+        var top = h != 0 ? Win.GetAncestor(h, 2) : 0;
+        if (top != 0) Guard(top);
+        else if (!InputArmed) return new(false, "Control of windows is off in this copy of ZANGETSU.");
+        var at = Win.WindowFromPoint(new Point { X = x, Y = y });
+        var atTop = at != 0 ? Win.GetAncestor(at, 2) : 0;
+        if (atTop != 0 && Desk.Own.Contains(Win.Pid(atTop))) return new(false, "That point is inside ZANGETSU's own window; only you can press things there.");
+        Win.GetCursorPos(out var home);
+        int vx = Win.GetSystemMetrics(76), vy = Win.GetSystemMetrics(77), vw = Math.Max(1, Win.GetSystemMetrics(78)), vh = Math.Max(1, Win.GetSystemMetrics(79));
+        var m = new Win.MOUSEINPUT { X = (int)(((x - vx) * 65536L + vw / 2) / vw), Y = (int)(((y - vy) * 65536L + vh / 2) / vh), Flags = 0xC001 };
+        Win.INPUT I(uint f) => new() { Type = 0, M = m with { Flags = f } };
+        uint down = button == 3 ? 0x0008u : 0x0002u;
+        uint up = button == 3 ? 0x0010u : 0x0004u;
+        var inputs = new List<Win.INPUT> { I(0xC001) };
+        for (var i = 0; i < Math.Clamp(repeat, 1, 3); i++) { inputs.Add(I(down)); inputs.Add(I(up)); }
+        Win.SendInput((uint)inputs.Count, [.. inputs], Marshal.SizeOf<Win.INPUT>());
+        Thread.Sleep(45);
+        Win.SetCursorPos(home.X, home.Y);
+        return new(true, $"Clicked at ({x}, {y}).", true);
     }
 
     static Win.INPUT Uni(char ch, bool up) => new() { Type = 1, K = new() { Scan = ch, Flags = 4u | (up ? 2u : 0) } };

@@ -24,6 +24,8 @@ public interface IVoice
     void Pause() { }
     /// <summary>Notifies the live voice session immediately when SHIKAI/BANKAI mode changes.</summary>
     void ModeChanged(bool bankai) { }
+    /// <summary>Immediately stops mic, speaker, and cloud session during shutdown.</summary>
+    void Shutdown() { }
 }
 
 /// <summary>Everything that exists once. Each part can be tested alone; this only introduces them to each other.</summary>

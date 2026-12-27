@@ -86,19 +86,20 @@ public sealed class Conversation : IVoice, IDisposable
     }
     public void ModeChanged(bool bankai)
     {
-        if (_live is not { Open: true } l) return;
+        if (_gone || _live is not { Open: true } l) return;
         var msg = bankai
             ? "[System mode update, NOT from owner] Mode is now BANKAI (active). Desktop control, clicking, typing, hotkeys, and window actions are now UNLOCKED. Do NOT say you are in SHIKAI. You have NO permission to return to SHIKAI on your own."
             : "[System mode update, NOT from owner] Mode is now SHIKAI (standby). Chat, voice, and screen_look work; desktop actions are paused until the owner unleashes BANKAI.";
         _ = l.Tell(msg);
     }
-    void Level(float v, bool mine) { var t = Environment.TickCount64; if (t - _levelAt < 33) return; _levelAt = t; if (mine ? State == Talk.Speaking : State is Talk.Listening or Talk.UserSpeaking) k.Pipe.Broadcast("level", new { v = Math.Clamp(v * (mine ? 5 : 8), 0, 1) }); }
+    void Level(float v, bool mine) { if (_gone) return; var t = Environment.TickCount64; if (t - _levelAt < 33) return; _levelAt = t; if (mine ? State == Talk.Speaking : State is Talk.Listening or Talk.UserSpeaking) k.Pipe.Broadcast("level", new { v = Math.Clamp(v * (mine ? 5 : 8), 0, 1) }); }
 
     // ------------------------------------------------------------ the microphone
 
     /// <summary>Opens the microphone permanently when always-listen is on, or for wake word / active conversation.</summary>
     public void Arm()
     {
+        if (_gone) return;
         _wake = k.Settings.Flag("voice.wake");
         var always = AlwaysListen;
         try
@@ -128,7 +129,7 @@ public sealed class Conversation : IVoice, IDisposable
     }
     readonly Lock _micGate = new(); // the first opening takes over a second, and the timer must not open it a second time meanwhile
     /// <summary>True if this call changed anything.</summary>
-    bool Mic_(bool on) { lock (_micGate) { if (on == _mic.Running) return false; if (on) { _ears ??= Make(); _ears.EnableWake(_wake); _ears.Reset(); _mic.Start(); } else { _mic.Stop(); } } k.Pipe.Broadcast("mic", new { open = _mic.Running }); return true; }
+    bool Mic_(bool on) { lock (_micGate) { if (on && _gone) return false; if (on == _mic.Running) return false; if (on) { _ears ??= Make(); _ears.EnableWake(_wake); _ears.Reset(); _mic.Start(); } else { _mic.Stop(); } } k.Pipe.Broadcast("mic", new { open = _mic.Running }); return true; }
     Ears Make() { var e = new Ears(k.Settings.Get("voice.denoise", "auto") == "on", (float)k.Settings.Number("voice.pause", .55)); e.Started += Began; e.Paused += Guess; e.Resumed += () => { _early?.Cts.Cancel(); _early = null; }; e.Finished += Ended; e.Woken += Woke; return e; }
 
     public const int SpeakerEchoGateMs = 280;
@@ -148,6 +149,8 @@ public sealed class Conversation : IVoice, IDisposable
     void Listening()
     {
         foreach (var f in _frames.GetConsumingEnumerable())
+        {
+            if (_gone) return;
             try
             {
                 var speakerMode = EffectiveAudioMode() == "speaker";
@@ -167,6 +170,7 @@ public sealed class Conversation : IVoice, IDisposable
                 else if (_held is { } h && (h.Count == 0 || h[^1] != f)) { h.Add(f); if (h.Count > 15 * Mic.Rate / Mic.Frame) h.RemoveAt(0); }
             }
             catch (Exception e) { Log.Error("ears", e); }
+        }
     }
 
     // Rolling ~1.4 s pre-roll audio ring buffer so sentence onset is never clipped.
@@ -174,13 +178,14 @@ public sealed class Conversation : IVoice, IDisposable
 
     void Woke()
     {
-        if (State is Talk.Listening or Talk.UserSpeaking or Talk.Thinking or Talk.ToolRunning || !_wake) return;
+        if (_gone || State is Talk.Listening or Talk.UserSpeaking or Talk.Thinking or Talk.ToolRunning || !_wake) return;
         if (State == Talk.Speaking && EffectiveAudioMode() == "speaker" && !_mic.Echo && DateTime.UtcNow - _speechAt > TimeSpan.FromSeconds(1.9)) { Log.Info("heard the name while talking; it may have been my own voice, so I carried on"); return; }
         if (k.Attention.Mode(k.Presence).Mode is (Quiet.Meeting or Quiet.Recording or Quiet.Privacy) and var quiet) { Log.Info($"heard the name, but {quiet} mode is on"); return; }
         Log.Info("heard the name"); lock (_past) _held = [.. _past]; _wokenNow = _named = true; _wokeAt = DateTime.UtcNow; _wakeMs = 0; if (State == Talk.Speaking) Hush(); Task.Run(Listen);
     }
     void Began()
     {
+        if (_gone) return;
         _speechAt = DateTime.UtcNow;
         if (_wokeAt != default && _wakeMs == 0) _wakeMs = (DateTime.UtcNow - _wokeAt).TotalMilliseconds;
         _until = DateTime.UtcNow.AddSeconds(FollowUpSeconds);
@@ -198,6 +203,7 @@ public sealed class Conversation : IVoice, IDisposable
 
     void Ended(float[] s)
     {
+        if (_gone) { _early = null; return; }
         if (_live?.Open == true) { if (State == Talk.UserSpeaking) Set(Talk.Thinking); _turnStartedAt = _lastLiveActivityAt = DateTime.UtcNow; _early = null; return; }
         if (State is not (Talk.Listening or Talk.UserSpeaking or Talk.Thinking)) { _early = null; return; }
         var g = _early; _early = null; _ = Task.Run(() => Turn(s, g?.Text));
@@ -207,15 +213,18 @@ public sealed class Conversation : IVoice, IDisposable
 
     public async Task Listen()
     {
+        if (_gone) return;
         await _door.WaitAsync();
         try
         {
+            if (_gone) return;
             if (State == Talk.Speaking) Hush(); else if (State is Talk.Listening or Talk.UserSpeaking && !_wokenNow && !AlwaysListen) { Rest(); return; }
             var woken = _wokenNow; _wokenNow = false; k.Guardian.Evaluate(new("speak", new { }, Origin.Owner, "voice", "listen")); k.Pipe.Broadcast("sound", new { name = woken ? "heard" : "listen" });
             try { Mic_(true); } catch (Exception e) when (e is InvalidOperationException or UnauthorizedAccessException or FileNotFoundException or System.Runtime.InteropServices.COMException) { k.Show(new("notice", [new Notice(e.Message, "warn")], null, 8)); return; }
             _open = true; _echoHoldUntil = DateTime.MinValue; Set(Talk.Listening); _until = DateTime.UtcNow.AddSeconds(FollowUpSeconds); _said = _heard = "";
             _held ??= [];
-            if (_live?.Open != true && Cloud && DateTime.UtcNow > _rest) await Live();
+            if (!_gone && _live?.Open != true && Cloud && DateTime.UtcNow > _rest) await Live();
+            if (_gone) return;
             if (_live?.Open != true) _held = null;
             if (_live?.Open != true) { k.Local.Warm(); _ = Task.Run(async () => { try { await Task.WhenAll(_asr.Ready(), _local.Available ? Rehearse() : Task.CompletedTask); } catch (Exception e) { Log.Error("voice start", e); } }); }
         }
@@ -227,6 +236,7 @@ public sealed class Conversation : IVoice, IDisposable
     void Rest()
     {
         Pause(); _turn.Cancel(); _echoHoldUntil = DateTime.MinValue;
+        if (_gone) return;
         if (AlwaysListen) { _open = true; _named = false; _held = null; Set(Talk.Listening); _until = DateTime.UtcNow.AddSeconds(FollowUpSeconds); return; }
         _open = _named = false; _held = null; Set(Talk.Off); State = _wake ? Talk.Waiting : Talk.Off; if (!_wake) Mic_(false); k.Core("close");
     }
@@ -282,7 +292,7 @@ public sealed class Conversation : IVoice, IDisposable
 
     public bool CheckWatchdog(DateTime now, double stallSeconds = 10.0)
     {
-        if (State is not (Talk.Thinking or Talk.ToolRunning or Talk.Speaking)) return false;
+        if (_gone || State is not (Talk.Thinking or Talk.ToolRunning or Talk.Speaking)) return false;
         if (_live == null && State == Talk.Speaking && _out.Playing) return false;
         var last = _lastLiveActivityAt;
         if (_live != null && _live.LastReceived > last) last = _live.LastReceived;
@@ -300,7 +310,7 @@ public sealed class Conversation : IVoice, IDisposable
         _turnStartedAt = _lastLiveActivityAt = default;
         _until = now.AddSeconds(FollowUpSeconds);
         Set(Talk.Listening);
-        if (Cloud && DateTime.UtcNow > _rest) _ = Task.Run(Live);
+        if (!_gone && Cloud && DateTime.UtcNow > _rest) _ = Task.Run(Live);
         return true;
     }
 
@@ -336,6 +346,7 @@ public sealed class Conversation : IVoice, IDisposable
     bool _liveShareShown;
     async Task MaybeShareLiveFrame()
     {
+        if (_gone) return;
         var enabled = k.Settings.Flag("screen.liveShare", false) && _live is { Open: true };
         if (!enabled)
         {
@@ -345,6 +356,7 @@ public sealed class Conversation : IVoice, IDisposable
         if ((DateTime.UtcNow - _lastLiveFrameAt).TotalMilliseconds < 1000) return;
         _lastLiveFrameAt = DateTime.UtcNow;
         var cap = await Zangetsu.Hands.LinuxVision.CaptureAsync(1280, 65, true);
+        if (_gone) return;
         if (cap.Protected || !cap.Ok || cap.JpegBase64.Length == 0)
         {
             if (_liveShareShown) { _liveShareShown = false; k.Pipe.Broadcast("live.share", new { on = false, reason = cap.Protected ? "password-manager" : cap.Error }); }
@@ -366,51 +378,54 @@ public sealed class Conversation : IVoice, IDisposable
 
     async Task Turn(float[] audio, Task<Heard>? early)
     {
+        if (_gone) return;
         _turn.Cancel(); var cts = _turn = new(); var w = Stopwatch.StartNew(); Set(Talk.Thinking);
         try
         {
-            var h = early is { IsFaulted: false, IsCanceled: false } ? await early : await _asr.Read(audio, cts.Token); Took("recognise", w.Elapsed.TotalMilliseconds); var text = Regex.Replace(h.Text, @"^\s*(hey |ok |okay |hi |हे |सुनो )?((Zangetsu|ZANGETSU|Jarvis|ज़ांगेट्सु|ज़ानगेटसू|जंगेट्सु|जार्विस|इताची)[,.!?। ]*)+", "", RegexOptions.IgnoreCase).Trim();
+            var h = early is { IsFaulted: false, IsCanceled: false } ? await early : await _asr.Read(audio, cts.Token); if (_gone) return; Took("recognise", w.Elapsed.TotalMilliseconds); var text = Regex.Replace(h.Text, @"^\s*(hey |ok |okay |hi |हे |सुनो )?((Zangetsu|ZANGETSU|Jarvis|ज़ांगेट्सु|ज़ानगेटसू|जंगेट्सु|जार्विस|इताची)[,.!?। ]*)+", "", RegexOptions.IgnoreCase).Trim();
             // The spotter is quick and can be fooled; the recogniser has the whole sentence. If the name isn't in it, nobody called.
             if (_named) { _named = false; if (!Called(h.Text)) { Log.Info("woken by something that wasn't the name; ignored"); Rest(); return; } }
-            if (text.Length < 2) { if (h.Text.Length > 0) await Answer(NextWakeReply(), "en", w); _until = DateTime.UtcNow.AddSeconds(FollowUpSeconds); Set(Talk.Listening); return; }
+            if (text.Length < 2) { if (h.Text.Length > 0) await Answer(NextWakeReply(), "en", w); if (!_gone) { _until = DateTime.UtcNow.AddSeconds(FollowUpSeconds); Set(Talk.Listening); } return; }
             var ot = Interlocked.Increment(ref _ownerTurn);
             k.Pipe.Broadcast("sound", new { name = "heard" }); k.Pipe.Broadcast("caption", new { who = "owner", text, turn = ot, final = true, more = false });
-            _busy = true; var ask = k.Assistant.Ask(text, "voice", false, cts.Token); if (await Task.WhenAny(ask, Task.Delay(1800, cts.Token)) != ask && !cts.IsCancellationRequested) _ = Answer(k.Local.Starting ? Router.Language(text) switch { "hi" => "मैं अभी जाग रहा हूँ, एक मिनट दीजिए।", "hinglish" => "Main abhi jaag raha hoon, ek minute dijiye.", _ => "I'm still waking up. Give me up to a minute." } : Router.Language(text) switch { "hi" => "एक क्षण।", "hinglish" => "Ek second.", _ => "One moment." }, Router.Language(text), null);
-            var r = await ask; _busy = false; Took("decide", r.Ms);
+            _busy = true; var ask = k.Assistant.Ask(text, "voice", false, cts.Token); if (await Task.WhenAny(ask, Task.Delay(1800, cts.Token)) != ask && !cts.IsCancellationRequested && !_gone) _ = Answer(k.Local.Starting ? Router.Language(text) switch { "hi" => "मैं अभी जाग रहा हूँ, एक मिनट दीजिए।", "hinglish" => "Main abhi jaag raha hoon, ek minute dijiye.", _ => "I'm still waking up. Give me up to a minute." } : Router.Language(text) switch { "hi" => "एक क्षण।", "hinglish" => "Ek second.", _ => "One moment." }, Router.Language(text), null);
+            var r = await ask; _busy = false; if (_gone) return; Took("decide", r.Ms);
             if (r.Text.Length > 0) { var zt = Interlocked.Increment(ref _zangetsuTurn); k.Pipe.Broadcast("caption", new { who = "zangetsu", text = r.Text, turn = zt, final = true, more = false }); await Answer(r.Text, r.Lang, w); }
             if (r.Intent is "stop" or "rest" or "quiet.on" or "hide") { Rest(); return; }
-            if (!cts.IsCancellationRequested) Set(Talk.Listening);
+            if (!_gone && !cts.IsCancellationRequested) Set(Talk.Listening);
         }
-        catch (OperationCanceledException) { if (_turn == cts) { _busy = false; if (State == Talk.Thinking) Set(Talk.Listening); } }
-        catch (Exception e) { _busy = false; Log.Error("turn", e); k.Show(new("notice", [new Notice("I couldn't process that. " + e.Message, "warn")], null, 6)); Set(Talk.Listening); }
+        catch (OperationCanceledException) { if (_turn == cts) { _busy = false; if (!_gone && State == Talk.Thinking) Set(Talk.Listening); } }
+        catch (Exception e) { _busy = false; if (!_gone) { Log.Error("turn", e); k.Show(new("notice", [new Notice("I couldn't process that. " + e.Message, "warn")], null, 6)); Set(Talk.Listening); } }
     }
 
     /// <summary>Says text with the best voice available here, starting on the first sentence.</summary>
     async Task Answer(string text, string lang, Stopwatch? since)
     {
+        if (_gone) return;
         await _mouth.WaitAsync(); var c = _say = new(); var started = false; if (State is Talk.Off or Talk.Waiting) _open = false; if (since != null && State == Talk.Listening) Set(Talk.Thinking);
         try
         {
+            if (_gone) return;
             foreach (var v in new ITalk[] { _local, _last })
             {
-                if (!v.Available) continue;
+                if (_gone || !v.Available) continue;
                 try
                 {
                     if (v == _last) { _why = _local.Available ? "The offline voice failed, so this is Windows' basic voice." : "The offline voice isn't downloaded, so this is Windows' basic voice."; k.Events.Publish("voice.emergency", new { }); }
-                    await foreach (var s in v.Speak(text, lang, c.Token)) { if (!started) { started = true; if (since != null) Took("first-sound", since.Elapsed.TotalMilliseconds); Set(Talk.Speaking); } _out.Play(s); }
+                    await foreach (var s in v.Speak(text, lang, c.Token)) { if (_gone) break; if (!started) { started = true; if (since != null) Took("first-sound", since.Elapsed.TotalMilliseconds); Set(Talk.Speaking); } _out.Play(s); }
                     if (started) break;
                 }
                 catch (Exception e) when (e is not OperationCanceledException && !started) { Log.Error("speaking with " + v.Id, e); }
             }
-            await _out.Drained().WaitAsync(c.Token);
+            if (!_gone) await _out.Drained().WaitAsync(c.Token);
         }
         catch (OperationCanceledException) { _out.Cut(); }
-        finally { _mouth.Release(); if (State == Talk.Speaking && _busy) Set(Talk.Thinking); else if (State == Talk.Speaking) Set(_open && _mic.Running && (AlwaysListen || DateTime.UtcNow < _until.AddSeconds(30)) ? Talk.Listening : Talk.Off); if (State == Talk.Off && (AlwaysListen || _wake)) State = AlwaysListen ? Talk.Listening : Talk.Waiting; if (!_mic.Running && !_wake && !AlwaysListen) State = Talk.Off; }
+        finally { _mouth.Release(); if (_gone) State = Talk.Off; else { if (State == Talk.Speaking && _busy) Set(Talk.Thinking); else if (State == Talk.Speaking) Set(_open && _mic.Running && (AlwaysListen || DateTime.UtcNow < _until.AddSeconds(30)) ? Talk.Listening : Talk.Off); if (State == Talk.Off && (AlwaysListen || _wake)) State = AlwaysListen ? Talk.Listening : Talk.Waiting; if (!_mic.Running && !_wake && !AlwaysListen) State = Talk.Off; } }
     }
 
     public async Task Say(string text, string lang, CancellationToken c = default)
     {
-        if (k.Settings.Flag("voice.silent") || k.Settings.Flag("mute")) return; // nothing to hear, so nothing to make
+        if (_gone || k.Settings.Flag("voice.silent") || k.Settings.Flag("mute")) return; // nothing to hear, so nothing to make
         if (_live?.Open == true) { Set(Talk.Speaking); await _live.Tell($"[From ZANGETSU's own system, not from the owner. Say this to the owner now, naturally, keeping every fact: {text}]"); return; }
         using var r = c.Register(Hush); await Answer(text, lang, null);
     }
@@ -420,18 +435,21 @@ public sealed class Conversation : IVoice, IDisposable
 
     async Task Live()
     {
+        if (_gone) return;
         if (!await _liveGate.WaitAsync(0)) return;
         try
         {
-            if (_live?.Open == true) return;
+            if (_gone || _live?.Open == true) return;
             var firstModel = k.Settings.Get("voice.model", "gemini-live-1");
             var fallbackModel = firstModel == "gemini-live-1" ? k.Settings.Get("voice.model2", "gemini-4-live") : k.Settings.Get("voice.model2", "gemini-live-1");
             foreach (var model in new[] { firstModel, fallbackModel }.Distinct())
             {
+                if (_gone) return;
                 var l = new LiveSession(k.Secrets, k.Settings, k.Usage, model, _thread, _endpoint); _run = new(); string? ask = null; var tools = Tools.For(k, k.Assistant, "spoken request", "en", _run, (id, s) => ask = id, s => k.Show(s));
                 tools.Insert(0, new("zangetsu", "Runs one of ZANGETSU's own abilities from a plain sentence: today's plan, next video, what is blocking, sponsors, payments, capacity, finding recordings, pausing media, opening things, pointing at buttons, undo, quiet mode. Pass the owner's sentence unchanged.", new { type = "object", properties = new { sentence = new { type = "string" } }, required = new[] { "sentence" } }, async (a, c) => Relay(a.Str("sentence") ?? "") ? (await k.Assistant.Ask(a.Str("sentence")!, "voice", false, c)).Text is { Length: > 0 } x ? x : "Done." : Own(a.Str("sentence") ?? "") is { } mine ? (await k.Assistant.Ask(mine, "voice", false, c)).Text is { Length: > 0 } y ? y : "Done." : "Use the other tools for that."));
                 var byName = tools.ToDictionary(t => t.Name); l.Run = async (n, a, c) =>
                 {
+                    if (_gone) return "Shutting down.";
                     _calling = true;
                     _lastLiveActivityAt = DateTime.UtcNow;
                     Set(Talk.ToolRunning);
@@ -446,6 +464,7 @@ public sealed class Conversation : IVoice, IDisposable
                     try
                     {
                         var res = await t.Run(a, c);
+                        if (_gone) return "Shutting down.";
                         var imgs = _run.TakeImages();
                         foreach (var img in imgs)
                         {
@@ -463,11 +482,12 @@ public sealed class Conversation : IVoice, IDisposable
                         _toolMs += toolSw.Elapsed.TotalMilliseconds;
                         _lastLiveActivityAt = DateTime.UtcNow;
                         k.Core("close");
-                        if (State == Talk.ToolRunning) Set(Talk.Thinking);
+                        if (!_gone && State == Talk.ToolRunning) Set(Talk.Thinking);
                     }
                 };
                 l.Audio += s =>
                 {
+                    if (_gone) return;
                     Settle(); if (_eye) return;
                     _lastLiveActivityAt = DateTime.UtcNow;
                     if (EffectiveAudioMode() == "speaker")
@@ -485,6 +505,7 @@ public sealed class Conversation : IVoice, IDisposable
                 };
                 l.Interrupted += () =>
                 {
+                    if (_gone) return;
                     Pause(); _out.Cut(); _replying = _calling = false; _echoHoldUntil = EffectiveAudioMode() == "speaker" ? DateTime.UtcNow.AddMilliseconds(SpeakerEchoGateMs) : DateTime.MinValue;
                     _lastLiveActivityAt = DateTime.UtcNow;
                     if (_said.Length > 0) k.Pipe.Broadcast("caption", new { who = "zangetsu", text = _said, turn = _zangetsuTurn, final = true, more = false });
@@ -492,6 +513,7 @@ public sealed class Conversation : IVoice, IDisposable
                 };
                 l.Heard += t =>
                 {
+                    if (_gone) return;
                     if (_heard.Length == 0)
                     {
                         Interlocked.Increment(ref _ownerTurn);
@@ -502,11 +524,12 @@ public sealed class Conversation : IVoice, IDisposable
                         Set(Talk.UserSpeaking);
                     }
                     _heardAt = _lastLiveActivityAt = DateTime.UtcNow; _until = DateTime.UtcNow.AddSeconds(FollowUpSeconds); _heard += t; _run.Words = _heard; _run.Seen(t);
-                    var n = ++_piece; _ = Task.Delay(450).ContinueWith(_ => { if (n == _piece) Settle(); });
+                    var n = ++_piece; _ = Task.Delay(450).ContinueWith(_ => { if (!_gone && n == _piece) Settle(); });
                     k.Pipe.Broadcast("caption", new { who = "owner", text = _heard, turn = _ownerTurn, final = false, more = true });
                 };
                 l.Said += t =>
                 {
+                    if (_gone) return;
                     Settle(); if (_eye) return;
                     _lastLiveActivityAt = DateTime.UtcNow;
                     if (_said.Length == 0) Interlocked.Increment(ref _zangetsuTurn);
@@ -516,6 +539,7 @@ public sealed class Conversation : IVoice, IDisposable
                 };
                 l.TurnDone += () =>
                 {
+                    if (_gone) return;
                     _replying = _calling = false; Settle(); var eye = _eye; _eye = false; string heard = _heard, said = _said;
                     if (heard.Length > 0) k.Pipe.Broadcast("caption", new { who = "owner", text = heard, turn = _ownerTurn, final = true, more = false });
                     if (said.Length > 0) k.Pipe.Broadcast("caption", new { who = "zangetsu", text = said, turn = _zangetsuTurn, final = true, more = false });
@@ -529,6 +553,7 @@ public sealed class Conversation : IVoice, IDisposable
                     // Start follow-up silence countdown AFTER ZANGETSU finishes speaking, keeping the 450ms speaker tail gated.
                     _ = _out.Drained().ContinueWith(_ =>
                     {
+                        if (_gone) return;
                         if (EffectiveAudioMode() == "speaker")
                         {
                             _echoHoldUntil = DateTime.UtcNow.AddMilliseconds(SpeakerEchoGateMs);
@@ -539,8 +564,13 @@ public sealed class Conversation : IVoice, IDisposable
                         if (State == Talk.Speaking && !_replying) Set(Talk.Listening);
                     });
                 };
-                l.Closed += e => { _why = e.Message; Log.Info("live voice ended: " + e.Message); if (e.Quota) _rest = DateTime.UtcNow.AddHours(1); _replying = _calling = false; _echoHoldUntil = DateTime.MinValue; if (_live == l) _live = null; if (State is Talk.Listening or Talk.UserSpeaking or Talk.Speaking or Talk.Thinking or Talk.ToolRunning) { if (!e.Quota && l.CanResume) _ = Task.Run(Live); else { _until = DateTime.UtcNow.AddSeconds(FollowUpSeconds); Set(Talk.Listening); _ = Task.Run(() => _asr.Ready()); } } };
-                try { await l.Connect(Persona(), tools, default); _live = l; _why = ""; return; }
+                l.Closed += e => { if (_gone) return; _why = e.Message; Log.Info("live voice ended: " + e.Message); if (e.Quota) _rest = DateTime.UtcNow.AddHours(1); _replying = _calling = false; _echoHoldUntil = DateTime.MinValue; if (_live == l) _live = null; if (!_gone && State is Talk.Listening or Talk.UserSpeaking or Talk.Speaking or Talk.Thinking or Talk.ToolRunning) { if (!e.Quota && l.CanResume) _ = Task.Run(Live); else { _until = DateTime.UtcNow.AddSeconds(FollowUpSeconds); Set(Talk.Listening); _ = Task.Run(() => _asr.Ready()); } } };
+                try
+                {
+                    await l.Connect(Persona(), tools, default);
+                    if (_gone) { l.Close(); l.Dispose(); return; }
+                    _live = l; _why = ""; return;
+                }
                 catch (LiveClosed e) { Log.Info($"{model}: {e.Message}"); _why = e.Message; l.Dispose(); if (e.Quota) _rest = DateTime.UtcNow.AddMinutes(30); }
             }
             _rest = _rest > DateTime.UtcNow ? _rest : DateTime.UtcNow.AddMinutes(2);
@@ -584,7 +614,7 @@ public sealed class Conversation : IVoice, IDisposable
             If the owner simply says "Zangetsu" to check if you're awake, respond briefly and warmly (for example "I'm here, sir. What do you need?" or "Right here—what are we doing?") and stay ready.
             {modeLine}
             It is {now.LocalDateTime:dddd d MMMM yyyy, h:mm tt}. Next on their plan: {(next.Any() ? string.Join("; ", next) : "nothing recorded")}.
-            Desktop heuristics: prefer shortcuts via press_hotkey first (Ctrl+L address bar, Ctrl+T new tab, Ctrl+W close tab, Ctrl+F find, Alt+Tab switch window, Super launcher, Space/k play-pause). Use screen_look and AT-SPI names via press first, falling back to normalized [y, x] (0-1000) coordinates for icons/canvas/web UI—never click random text lines. If a command is genuinely ambiguous or multiple targets match, ask one short direct question instead of guessing.
+            Desktop heuristics: prefer shortcuts via press_hotkey first (Ctrl+L address bar, Ctrl+T new tab, Ctrl+W close tab, Ctrl+F find, Alt+Tab switch window, Super launcher, Space/k play-pause). Controls from screen_look include @ [y, x] (0-1000) and non-password field values (="text" — select-all before replacing). Use accessible names via press first, falling back to normalized [y, x] (left/double/right) for icons/canvas/web UI—never click random text lines. A minimized window never blocks your view; focus the target app first. If a command is genuinely ambiguous or multiple targets match, ask one short direct question instead of guessing.
             Their order is enough in BANKAI. Never ask "shall I?" before opening, closing, clicking, playing, typing or switching something they told you to: do it, verify, then say so briefly. If a tool itself says approval is needed, ask once. To close an app use window with close.
             For files, search yourself with file_find using the words they gave, then open the best match.
             When they want something explained visually, call explain and guide. You also have {(k.Settings.Get("eye") == "original" ? "deep focus" : "Sharingan and Mangekyō Sharingan")} mode.
@@ -592,5 +622,23 @@ public sealed class Conversation : IVoice, IDisposable
             """;
     }
 
-    public void Dispose() { _gone = true; _tick.Dispose(); _frames.CompleteAdding(); _live?.Dispose(); _mic.Dispose(); _out.Dispose(); _ears?.Dispose(); _asr.Dispose(); _local.Dispose(); }
+    public void Shutdown()
+    {
+        if (_gone) return;
+        _gone = true;
+        try { _tick.Dispose(); } catch (Exception) { }
+        try { _turn.Cancel(); } catch (Exception) { }
+        try { _say.Cancel(); } catch (Exception) { }
+        try { _frames.CompleteAdding(); } catch (Exception) { }
+        var live = Interlocked.Exchange(ref _live, null);
+        try { live?.Close(); live?.Dispose(); } catch (Exception) { }
+        try { _mic.Stop(); } catch (Exception) { }
+        try { _out.Cut(); _out.Dispose(); } catch (Exception) { }
+        try { Pause(); } catch (Exception) { }
+        _replying = _calling = _busy = _open = false;
+        ClearEchoBuffers();
+        State = Talk.Off;
+    }
+
+    public void Dispose() { Shutdown(); _mic.Dispose(); _ears?.Dispose(); _asr.Dispose(); _local.Dispose(); }
 }

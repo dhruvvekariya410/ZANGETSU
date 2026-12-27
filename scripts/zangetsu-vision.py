@@ -274,6 +274,131 @@ def capture_screen(req: dict) -> dict:
     ms = round((time.perf_counter() - t0) * 1000.0, 1)
     sha1 = hashlib.sha1(jpeg_bytes).hexdigest()
     b64 = base64.b64encode(jpeg_bytes).decode("ascii")
+    res = {
+        "ok": True,
+        "protected": False,
+        "ms": ms,
+        "method": method,
+        "screenW": cap_w,
+        "screenH": cap_h,
+        "captureW": cap_w,
+        "captureH": cap_h,
+        "imgW": img_w,
+        "imgH": img_h,
+        "capX": 0,
+        "capY": 0,
+        "jpegB64": b64,
+        "jpegBytes": len(jpeg_bytes),
+        "sha1": sha1,
+        "shmPath": shm_path or "",
+        **meta,
+    }
+    return res
+
+
+def capture_with_optional_a11y(req: dict) -> dict:
+    if not req.get("includeA11y"):
+        return capture_screen(req)
+    from concurrent.futures import ThreadPoolExecutor
+    t0 = time.perf_counter()
+    max_width = int(req.get("maxWidth") or 1280)
+    quality = int(req.get("quality") or 70)
+    use_shm = bool(req.get("shm", True))
+    shm_path = "/dev/shm/zangetsu-vision.jpg" if (use_shm and os.path.isdir("/dev/shm")) else None
+    meta = get_active_and_windows()
+    if is_protected(meta):
+        return {
+            "ok": False,
+            "protected": True,
+            "error": f"Password manager or security prompt ({meta.get('activeTitle') or meta.get('activeApp')}) is active; screen capture skipped.",
+            **meta,
+        }
+    if not HAS_PIL:
+        return {"ok": False, "error": "python3-pil (Pillow) is required for fast JPEG encoding.", **meta}
+    a11y_limit = int(req.get("a11yLimit") or 40)
+    # Run AT-SPI walk (D-Bus) concurrently with screen pixel grab + JPEG encode (mss/X11).
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        fut_a11y = ex.submit(walk_atspi, str(meta.get("activeApp") or ""), a11y_limit, False, 0, 0) if (HAS_GI_ATSPI or HAS_PYATSPI) else None
+        cap = capture_screen_pixels(meta, max_width, quality, shm_path, t0)
+        if fut_a11y is not None:
+            try:
+                elems, _ = fut_a11y.result(timeout=2.5)
+                sw = max(1, int(cap.get("screenW") or 1280))
+                sh = max(1, int(cap.get("screenH") or 720))
+                for el in elems:
+                    el["cxNorm"] = max(0, min(1000, int(round((el["x"] + el["w"] / 2.0) * 1000.0 / sw))))
+                    el["cyNorm"] = max(0, min(1000, int(round((el["y"] + el["h"] / 2.0) * 1000.0 / sh))))
+                cap["elements"] = elems
+            except Exception:
+                cap["elements"] = []
+        else:
+            cap["elements"] = []
+        return cap
+
+
+def capture_screen_pixels(meta: dict, max_width: int, quality: int, shm_path: str | None, t0: float) -> dict:
+    method = ""
+    img = None
+    cap_w = cap_h = 0
+
+    if HAS_MSS:
+        global _MSS_SCT
+        try:
+            if _MSS_SCT is None:
+                _MSS_SCT = mss.mss()
+            mon = _MSS_SCT.monitors[0]
+            raw = _MSS_SCT.grab(mon)
+            cap_w, cap_h = raw.size
+            img = Image.frombytes("RGB", raw.size, raw.rgb)
+            method = "mss"
+        except Exception:
+            _MSS_SCT = None
+            img = None
+
+    if img is None:
+        x11, dpy = init_x11()
+        if x11 and dpy:
+            try:
+                root = x11.XDefaultRootWindow(dpy)
+                attrs = XWindowAttributes()
+                x11.XGetWindowAttributes(dpy, root, ctypes.byref(attrs))
+                cap_w, cap_h = attrs.width, attrs.height
+                if cap_w > 0 and cap_h > 0:
+                    xi = x11.XGetImage(dpy, root, 0, 0, cap_w, cap_h, 0xFFFFFFFF, 2)
+                    if xi:
+                        try:
+                            bpl = xi.contents.bytes_per_line
+                            buf = ctypes.string_at(xi.contents.data, bpl * cap_h)
+                            img = Image.frombuffer("RGB", (cap_w, cap_h), buf, "raw", "BGRX", bpl, 1).copy()
+                            method = "x11-xgetimage"
+                        finally:
+                            x11.XDestroyImage(xi)
+            except Exception:
+                img = None
+
+    if img is None:
+        tmp = "/dev/shm/zangetsu-raw.png" if os.path.isdir("/dev/shm") else "/tmp/zangetsu-raw.png"
+        for tool, args in (("maim", [tmp]), ("scrot", ["-o", tmp]), ("import", ["-window", "root", tmp])):
+            if shutil.which(tool):
+                try:
+                    r = subprocess.run([tool, *args], capture_output=True, text=True, timeout=4)
+                    if r.returncode == 0 and os.path.exists(tmp):
+                        with Image.open(tmp) as loaded:
+                            img = loaded.convert("RGB")
+                            cap_w, cap_h = img.size
+                        os.remove(tmp)
+                        method = tool
+                        break
+                except Exception:
+                    pass
+
+    if img is None:
+        return {"ok": False, "error": "Screen capture failed (no X11 display, mss, maim, scrot, or import succeeded).", **meta}
+
+    jpeg_bytes, img_w, img_h = resize_and_encode(img, max_width, quality, shm_path)
+    ms = round((time.perf_counter() - t0) * 1000.0, 1)
+    sha1 = hashlib.sha1(jpeg_bytes).hexdigest()
+    b64 = base64.b64encode(jpeg_bytes).decode("ascii")
     return {
         "ok": True,
         "protected": False,
@@ -340,9 +465,36 @@ def app_matches_filter(aname: str, app_filter: str) -> bool:
     return bool(ftoks and atoks and (ftoks & atoks))
 
 
-def walk_atspi(app_filter: str = "", limit: int = 80, check_focused_only: bool = False):
+def _safe_text_preview(node, is_gi: bool) -> str:
+    try:
+        if is_gi:
+            ti = node.get_text_iface()
+            if ti:
+                cnt = ti.get_character_count()
+                if 0 < cnt <= 500:
+                    s = (ti.get_text(0, min(cnt, 60)) or "").strip().replace("\n", " ")
+                    return s[:60]
+        else:
+            ti = node.queryText()
+            if ti:
+                cnt = ti.characterCount
+                if 0 < cnt <= 500:
+                    s = (ti.getText(0, min(cnt, 60)) or "").strip().replace("\n", " ")
+                    return s[:60]
+    except Exception:
+        pass
+    return ""
+
+
+def walk_atspi(app_filter: str = "", limit: int = 80, check_focused_only: bool = False, screen_w: int = 0, screen_h: int = 0):
     results = []
     focused_password = False
+
+    def _add_norm(item: dict) -> dict:
+        if screen_w > 0 and screen_h > 0:
+            item["cxNorm"] = max(0, min(1000, int(round((item["x"] + item["w"] / 2.0) * 1000.0 / screen_w))))
+            item["cyNorm"] = max(0, min(1000, int(round((item["y"] + item["h"] / 2.0) * 1000.0 / screen_h))))
+        return item
 
     def collect_gi(apps, target_filter):
         nonlocal focused_password
@@ -358,14 +510,16 @@ def walk_atspi(app_filter: str = "", limit: int = 80, check_focused_only: bool =
             matched_any = True
             stack = [(app, 0)]
             visited = 0
-            while stack and visited < 1200 and len(results) < limit:
+            while stack and visited < 2600 and len(results) < limit:
                 node, depth = stack.pop()
                 visited += 1
-                if not node or depth > 14:
+                if not node or depth > 20:
                     continue
                 try:
                     role = (node.get_role_name() or "").lower()
                     states = node.get_state_set()
+                    if not check_focused_only and depth >= 2 and not states.contains(Atspi.StateType.VISIBLE):
+                        continue
                     focused = states.contains(Atspi.StateType.FOCUSED)
                     if role == "password text" and focused:
                         focused_password = True
@@ -387,7 +541,10 @@ def walk_atspi(app_filter: str = "", limit: int = 80, check_focused_only: bool =
                                 if comp:
                                     rect = comp.get_extents(Atspi.CoordType.SCREEN)
                                     if rect.width > 4 and rect.height > 4 and rect.x >= -10 and rect.y >= -10:
-                                        results.append({
+                                        val = ""
+                                        if role in ("entry", "text", "combo box") and role != "password text":
+                                            val = _safe_text_preview(node, True)
+                                        results.append(_add_norm({
                                             "app": aname,
                                             "kind": role.replace(" ", "_"),
                                             "name": name[:140],
@@ -397,8 +554,9 @@ def walk_atspi(app_filter: str = "", limit: int = 80, check_focused_only: bool =
                                             "h": int(rect.height),
                                             "password": role == "password text",
                                             "focused": focused,
-                                        })
-                    cnt = min(node.get_child_count(), 60)
+                                            "value": val,
+                                        }))
+                    cnt = min(node.get_child_count(), 90)
                     for c_idx in range(cnt - 1, -1, -1):
                         ch = node.get_child_at_index(c_idx)
                         if ch:
@@ -429,14 +587,16 @@ def walk_atspi(app_filter: str = "", limit: int = 80, check_focused_only: bool =
             matched_any = True
             stack = [(app, 0)]
             visited = 0
-            while stack and visited < 1200 and len(results) < limit:
+            while stack and visited < 2600 and len(results) < limit:
                 node, depth = stack.pop()
                 visited += 1
-                if not node or depth > 14:
+                if not node or depth > 20:
                     continue
                 try:
                     role = (node.getRoleName() or "").lower()
                     st = node.getState()
+                    if not check_focused_only and depth >= 2 and not st.contains(pyatspi.STATE_VISIBLE):
+                        continue
                     focused = st.contains(pyatspi.STATE_FOCUSED)
                     if role == "password text" and focused:
                         focused_password = True
@@ -448,7 +608,10 @@ def walk_atspi(app_filter: str = "", limit: int = 80, check_focused_only: bool =
                             comp = node.queryComponent()
                             ext = comp.getExtents(pyatspi.DESKTOP_COORDS)
                             if ext.width > 4 and ext.height > 4:
-                                results.append({
+                                val = ""
+                                if role in ("entry", "text", "combo box") and role != "password text":
+                                    val = _safe_text_preview(node, False)
+                                results.append(_add_norm({
                                     "app": aname,
                                     "kind": role.replace(" ", "_"),
                                     "name": name[:140],
@@ -458,8 +621,9 @@ def walk_atspi(app_filter: str = "", limit: int = 80, check_focused_only: bool =
                                     "h": int(ext.height),
                                     "password": role == "password text",
                                     "focused": focused,
-                                })
-                    for idx in range(min(len(node), 60) - 1, -1, -1):
+                                    "value": val,
+                                }))
+                    for idx in range(min(len(node), 90) - 1, -1, -1):
                         ch = node[idx]
                         if ch:
                             stack.append((ch, depth + 1))
@@ -491,14 +655,16 @@ def handle(req: dict) -> dict:
             "hasTesseract": shutil.which("tesseract") is not None,
         }
     if op == "capture":
-        return capture_screen(req)
+        return capture_with_optional_a11y(req)
     if op == "focused_password":
         _, is_pw = walk_atspi("", 5, check_focused_only=True)
         return {"ok": True, "isPassword": is_pw, "hasAtspi": HAS_GI_ATSPI or HAS_PYATSPI}
     if op == "a11y_tree":
         if not (HAS_GI_ATSPI or HAS_PYATSPI):
             return {"ok": False, "elements": [], "error": "AT-SPI Python bindings unavailable (install python3-pyatspi gir1.2-atspi-2.0)."}
-        elems, is_pw = walk_atspi(str(req.get("app") or ""), int(req.get("limit") or 80))
+        sw = int(req.get("screenW") or 0)
+        sh = int(req.get("screenH") or 0)
+        elems, is_pw = walk_atspi(str(req.get("app") or ""), int(req.get("limit") or 80), False, sw, sh)
         return {"ok": True, "elements": elems, "focusedPassword": is_pw}
     return {"ok": False, "error": f"Unknown op {op}"}
 

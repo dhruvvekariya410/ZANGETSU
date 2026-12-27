@@ -43,7 +43,20 @@ public sealed class Host : IDisposable
         k.On("stop", a => { Emergency(a.Str("reason") ?? "rpc_stop", a.Str("caller") ?? "Pipe.stop"); return Done; });
         k.On("resume", a => { ResumeNow(a.Str("reason") ?? "rpc_resume", a.Str("caller") ?? "Pipe.resume"); return Done; });
         k.On("halt.toggle", a => { var c = a.Str("caller") ?? "shortcut/ui"; if (k.Guardian.Halted) ResumeNow("toggle_to_bankai", c); else Emergency("toggle_to_shikai", c); return Task.FromResult<object?>(new { halted = k.Guardian.Halted }); });
-        k.On("quit", a => { k.Pipe.Broadcast("quit"); _ = Task.Delay(250).ContinueWith(t => _quit.TrySetResult()); return Done; });
+        k.On("quit", a =>
+        {
+            // Stop mic, speaker, Live session, and helper processes immediately — never keep answering during teardown.
+            try { k.Voice?.Shutdown(); } catch (Exception) { }
+            try { k.Assistant.Interrupt(); } catch (Exception) { }
+#if !WINDOWS
+            try { _killSwitch?.Disarm(); } catch (Exception) { }
+            try { LinuxVision.Shutdown(); } catch (Exception) { }
+#endif
+            k.Pipe.Broadcast("quit");
+            new Thread(() => { Thread.Sleep(2000); Environment.Exit(0); }) { IsBackground = true, Name = "quit-watchdog" }.Start();
+            _ = Task.Delay(120).ContinueWith(_ => _quit.TrySetResult());
+            return Done;
+        });
         k.On("brief", _ => { var p = k.Plan(); var b = k.Briefer.Start(p, k.Issues(p), null, null); k.Show(b.Scene); return Task.FromResult<object?>(b.Spoken); });
 
         // What the settings window may read and change. Changes are the owner's; models can't reach these.
@@ -328,13 +341,13 @@ public sealed class Host : IDisposable
     {
         if (k.Attention.Mode(k.Presence).Mode is Quiet.Privacy) return new { ok = false, note = "Privacy mode is active." };
 #if !WINDOWS
-        var cap = await LinuxVision.CaptureAsync(1280, 70, true, c);
+        var cap = await LinuxVision.CaptureAsync(1280, 70, true, c, includeA11y: true, a11yLimit: 24);
         if (cap.Protected)
             return new { ok = false, app = cap.ActiveApp, title = cap.ActiveTitle, text = "", note = cap.Error ?? "Password manager is active." };
         if (cap.Ok)
         {
-            var a11y = await LinuxVision.A11yTreeAsync(cap.ActiveApp, 20, c);
-            var controls = a11y.Where(x => !x.IsPassword).Take(12).Select(x => $"{x.Kind}: {x.Name}").ToList();
+            var a11y = cap.A11y ?? await LinuxVision.A11yTreeAsync(cap.ActiveApp, 24, c);
+            var controls = a11y.Where(x => !x.IsPassword).Take(14).Select(x => $"{x.Kind}: {x.Name}{(x.CxNorm > 0 || x.CyNorm > 0 ? $" @ [{x.CyNorm},{x.CxNorm}]" : "")}").ToList();
             var controlsLine = controls.Count > 0 ? $"\nControls: {string.Join(" | ", controls)}" : "\nControls: (none exposed via AT-SPI; vision JPEG ready)";
             var winList = cap.Windows.Count > 0 ? $"\nWindows: {string.Join(", ", cap.Windows.Take(8).Select(w => w.App))}" : "";
             _lastScreen = new { app = cap.ActiveApp, title = cap.ActiveTitle, at = k.Clock.Now, snippet = $"{cap.ImageW}x{cap.ImageH} JPEG ({cap.JpegBytes / 1024} KB, {cap.Ms:0} ms via {cap.Method}){controlsLine}" };
@@ -352,6 +365,32 @@ public sealed class Host : IDisposable
                 controls = controls.Count,
                 text = $"{cap.ActiveApp} — {cap.ActiveTitle} ({cap.ImageW}x{cap.ImageH} JPEG, {cap.JpegBytes / 1024} KB in {cap.Ms:0} ms via {cap.Method}){winList}{controlsLine}",
                 note = "Fast JPEG captured locally + AT-SPI controls inspected (never stored to disk permanently).",
+            };
+        }
+#else
+        var wcap = await WinVision.CaptureAsync(1280, 70, c, includeA11y: true, a11yLimit: 24);
+        if (wcap.Protected)
+            return new { ok = false, app = wcap.ActiveApp, title = wcap.ActiveTitle, text = "", note = wcap.Error ?? "Password manager is active." };
+        if (wcap.Ok)
+        {
+            var controls = (wcap.A11y ?? []).Where(x => !x.IsPassword).Take(14).Select(x => $"{x.Kind}: {x.Name}{(x.CxNorm > 0 || x.CyNorm > 0 ? $" @ [{x.CyNorm},{x.CxNorm}]" : "")}").ToList();
+            var controlsLine = controls.Count > 0 ? $"\nControls: {string.Join(" | ", controls)}" : "\nControls: (none exposed via UIA; vision JPEG ready)";
+            var winList = wcap.Windows.Count > 0 ? $"\nWindows: {string.Join(", ", wcap.Windows.Take(8).Select(w => w.App))}" : "";
+            _lastScreen = new { app = wcap.ActiveApp, title = wcap.ActiveTitle, at = k.Clock.Now, snippet = $"{wcap.ImageW}x{wcap.ImageH} JPEG ({wcap.JpegBytes / 1024} KB, {wcap.Ms:0} ms via {wcap.Method}){controlsLine}" };
+            k.Events.Publish("screen.read", new { app = wcap.ActiveApp, title = wcap.ActiveTitle, ms = wcap.Ms, bytes = wcap.JpegBytes, method = wcap.Method, controls = controls.Count }, Origin.Owner, "screen");
+            return new
+            {
+                ok = true,
+                app = wcap.ActiveApp,
+                title = wcap.ActiveTitle,
+                ms = wcap.Ms,
+                bytes = wcap.JpegBytes,
+                width = wcap.ImageW,
+                height = wcap.ImageH,
+                method = wcap.Method,
+                controls = controls.Count,
+                text = $"{wcap.ActiveApp} — {wcap.ActiveTitle} ({wcap.ImageW}x{wcap.ImageH} JPEG, {wcap.JpegBytes / 1024} KB in {wcap.Ms:0} ms via {wcap.Method}){winList}{controlsLine}",
+                note = "Fast JPEG captured locally + UI Automation controls inspected (never stored to disk permanently).",
             };
         }
 #endif

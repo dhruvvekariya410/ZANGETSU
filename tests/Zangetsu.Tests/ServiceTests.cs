@@ -432,4 +432,46 @@ public class ServiceTests : IDisposable
         Assert.False(Zangetsu.Voice.LinuxAec.IsZangetsuAecName("alsa_input.pci-0000_00_1b.0.analog-stereo"));
 #endif
     }
+
+    [Fact] public async Task Shutdown_stops_voice_permanently_and_press_exposes_button_schema()
+    {
+        var mic = new FakeMic();
+        var spk = new FakeSpeaker();
+        using var voice = new Zangetsu.Voice.Conversation(k, mic, spk);
+        var stateProp = typeof(Zangetsu.Voice.Conversation).GetProperty("State")!;
+        mic.Start();
+        stateProp.SetValue(voice, Zangetsu.Voice.Talk.Listening);
+        Assert.True(mic.Running);
+        Assert.Equal(Zangetsu.Voice.Talk.Listening, voice.State);
+
+        voice.Shutdown();
+        Assert.False(mic.Running);
+        Assert.Equal(Zangetsu.Voice.Talk.Off, voice.State);
+
+        // Subsequent Arm/Listen/ModeChanged after Shutdown must stay dead.
+        k.Settings.Set("voice.always", "true", Origin.Owner);
+        voice.Arm();
+        await voice.Listen();
+        voice.ModeChanged(true);
+        Assert.False(mic.Running);
+        Assert.Equal(Zangetsu.Voice.Talk.Off, voice.State);
+        Assert.False(voice.CheckWatchdog(DateTime.UtcNow.AddMinutes(5)));
+
+        // Speaker.Dispose must ignore future Play() and complete Drained().
+        using var realSpeaker = new Zangetsu.Voice.Speaker(() => "", () => 0);
+        realSpeaker.Dispose();
+        realSpeaker.Play(new float[128]);
+        Assert.True(realSpeaker.Drained().IsCompleted);
+        Assert.False(realSpeaker.Playing);
+
+        // press tool exposes left/double/right button option and A11yElement keeps normalized coords + value preview.
+        var tools = Tools.For(k, k.Assistant, "test", "en", new Run(), (_, _) => { }, _ => { });
+        var press = tools.First(t => t.Name == "press");
+        var props = Json.Element(press.Parameters).GetProperty("properties");
+        Assert.True(props.TryGetProperty("button", out _));
+        var el = new Zangetsu.Hands.A11yElement("chrome", "entry", "Search", 100, 50, 200, 40, false, true, 100, 156, "by my side");
+        Assert.Equal(100, el.CyNorm);
+        Assert.Equal(156, el.CxNorm);
+        Assert.Equal("by my side", el.Value);
+    }
 }
