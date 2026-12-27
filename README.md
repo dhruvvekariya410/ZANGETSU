@@ -13,7 +13,7 @@
 
 </div>
 
-**ZANGETSU** is a lightweight desktop AI assistant built with **.NET 10** and **Python GTK3/WebKit2GTK** (Linux X11 / Zorin OS) with Windows support. It combines real-time native-audio voice (Gemini Live), screen understanding (fast JPEG Vision + AT-SPI accessibility), multi-step desktop control, persistent memory, creator planning, and a fluid Material-3 dark cockpit featuring interactive 3D `.glb` swords.
+**ZANGETSU** is a lightweight desktop AI assistant built with **.NET 10** and **Python GTK3/WebKit2GTK** on Linux (Zorin OS / X11) plus a native **WinForms + WebView2** desktop app on Windows 10/11 — sharing the exact same cockpit UI. It combines real-time native-audio voice (Gemini Live), screen understanding (fast JPEG Vision + AT-SPI / UI Automation accessibility with `[y, x]` coordinates), multi-step desktop control, persistent memory, creator planning, and a fluid Material-3 dark cockpit featuring interactive 3D `.glb` swords.
 
 ## Cockpit Modes
 
@@ -22,19 +22,17 @@
 | ![ZANGETSU Sealed Mode](docs/images/zangetsu-sealed.png) | ![ZANGETSU SHIKAI Mode](docs/images/zangetsu-shikai.png) | ![ZANGETSU BANKAI Mode](docs/images/zangetsu-bankai.png) |
 
 - **SHIKAI (Standby — Safe Start):** Chat, real-time voice, screen viewing, memory, tasks, and reminders stay active while clicks, typing, hotkeys, and window actions remain paused.
-- **BANKAI (Active):** Full Observe → Plan → Act → Verify loop (up to 8 chained steps) with AT-SPI control lookup, normalized `[y, x]` vision clicking, shortcut-first desktop control, and safety guards (password managers/fields, own-window exclusion, `ctrl+alt` / ZANGETSU hotkey block, approval on terminal/chat/mail Enter, and double-`Esc` kill switch).
+- **BANKAI (Active):** Full Observe → Plan → Act → Verify loop (up to 8 chained steps) with parallel JPEG + AT-SPI / UIA control lookup (`@ [y, x]` normalized coordinates and non-password field values), left/double/right clicking, shortcut-first desktop control, and safety guards (password managers/fields, own-window exclusion, `ctrl+alt` / ZANGETSU hotkey block, approval on terminal/chat/mail Enter, and double-`Esc` kill switch).
 - **One-way Voice Activation:** You can say *"Unleash Bankai"* (or *"Go Bankai"*) to activate `BANKAI` directly, while ZANGETSU can never return to `SHIKAI` on its own.
 
 ## What's New on `zorin-fix`
 
 - **Fluid Material-3 2-Column Cockpit:** 1:1 square 3D sword showcase on the left (`Sealed | Shikai | Bankai`), full-height chat & live voice stream on the right, and a slide-over **Tools** drawer for tasks, memory, AI keys, action ledger, and desktop settings.
+- **Native Windows Desktop App (`ZangetsuApp.exe`):** WinForms + WebView2 host rendering the exact same UI, microphone loopback permission, single-instance focus, clean shutdown on close, and automatic Edge/Chrome `--app` fallback.
+- **Bulletproof Shutdown on Window Close:** Closing the window immediately terminates voice/mic/speaker playback, WebKit/WebView2 audio, `ZangetsuCore`, bridge, and helper processes (even for reopened windows or browser `--app` fallback), while minimizing keeps voice active.
+- **Faster Parallel Vision & Smarter Tapping:** Runs screen JPEG capture and AT-SPI/UIA tree walks concurrently, prunes invisible branches while digging deeper into Chromium/Electron/Spotify trees, attaches normalized `[y, x]` coordinates and non-password input values, adds Windows real JPEG vision + `AutoVerify` + `ClickAt` parity, and supports left/double/right clicking.
 - **3D `.glb` Swords + Retreat Sword (`Ctrl+B`):** Animated existing cloth/chain shaders with zero duplicate meshes, plus 1-click **Retreat Sword** to collapse the sword panel to `0px` and pause WebGL rendering (~0% idle GPU).
-- **Smart Voice & Audio Pipeline:**
-  - Gemini Live native-audio with ordered send queue (`Channel<JsonNode>`), 1.4 s pre-roll buffer, 18 s follow-up window, and 10 s turn-stall watchdog with telemetry in `/tmp/zangetsu-perf.log`.
-  - 1-click **Earphones / Speaker** toggle: full-duplex hot mic in Earphones mode, strict half-duplex gate with 280 ms acoustic tail in Speaker mode, and automatic cleanup of stale `module-echo-cancel` virtual mics.
-- **Fast Real Screen Vision + AT-SPI:** Persistent warm Python vision helper (`scripts/zangetsu-vision.py`) delivering JPEG captures in ~60 ms, normalized AT-SPI app matching (Chrome, Brave, VS Code, Terminal, Files), Gemini `thought_signature` preservation for multi-step tool calls, and `realtimeInput.video` streaming.
-- **Minimized-Window Awareness & Clean Shutdown:** Minimized ZANGETSU windows never block clicks on apps behind them (like Spotify or Chrome), and closing the window stops `ZangetsuCore` and helpers cleanly while minimizing keeps voice alive.
-- **Autonomous (Pre-Authorized) Mode:** Routine screen clicks, typing, shortcuts, and tab/window actions execute smoothly in `BANKAI` while preserving critical safety walls.
+- **Smart Voice & Audio Pipeline:** Gemini Live native-audio with ordered send queue (`Channel<JsonNode>`), 1.4 s pre-roll buffer, 18 s follow-up window, 10 s turn-stall watchdog, **Earphones / Speaker** toggle, and automatic cleanup of stale `module-echo-cancel` virtual mics.
 
 ## Quick Install & Update (Zorin OS / Ubuntu X11)
 
@@ -52,6 +50,49 @@ pkill -f "[z]angetsu-app.py" || true
 pkill -f "[z]angetsu-killswitch.py" || true
 cd ~/ZANGETSU && ./scripts/update-and-verify.sh && zangetsu
 ```
+
+## Windows Installation
+
+Everything installs directly from **PowerShell** — no manual browser downloads needed.
+
+### One-Command Terminal Install (Windows 10 / 11)
+
+Open **PowerShell** and paste this:
+
+```powershell
+# Downloads and runs scripts/install-windows.ps1 — installs every component listed below, builds ZangetsuApp.exe, creates shortcuts, and launches ZANGETSU.
+$ErrorActionPreference = "Stop"
+# Prerequisites installed automatically if missing:
+#   Git                   -> https://git-scm.com/download/win (winget: Git.Git)
+#   .NET 10 SDK           -> https://dotnet.microsoft.com/en-us/download/dotnet/10.0 (winget: Microsoft.DotNet.SDK.10 / https://dot.net/v1/dotnet-install.ps1)
+#   Edge WebView2 Runtime -> https://go.microsoft.com/fwlink/p/?LinkId=2124703 (winget: Microsoft.EdgeWebView2Runtime)
+#   FFmpeg (optional)     -> https://www.gyan.dev/ffmpeg/builds/ (winget: Gyan.FFmpeg.Essentials)
+#   ZANGETSU Repo         -> https://github.com/dhruvvekariya410/ZANGETSU.git (branch: zorin-fix)
+#   Silero VAD Model      -> https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
+#   GTCRN Denoiser Model  -> https://github.com/k2-fsa/sherpa-onnx/releases/download/speech-enhancement-models/gtcrn_simple.onnx
+#   Sherpa-ONNX Wake Word -> https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2
+if (-not (Get-Command git -ErrorAction SilentlyContinue)) { winget install --id Git.Git -e --accept-package-agreements --accept-source-agreements }
+$env:Path = [Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [Environment]::GetEnvironmentVariable("Path","User")
+if (Test-Path "$HOME\ZANGETSU\.git") { git -C "$HOME\ZANGETSU" pull --ff-only origin zorin-fix } else { git clone -b zorin-fix https://github.com/dhruvvekariya410/ZANGETSU.git "$HOME\ZANGETSU" }
+powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\ZANGETSU\scripts\install-windows.ps1"
+```
+
+### Component Links (Installed Automatically)
+
+| Component | Winget ID | Official Link |
+|---|---|---|
+| Git for Windows | `Git.Git` | https://git-scm.com/download/win |
+| .NET 10 SDK | `Microsoft.DotNet.SDK.10` | https://dotnet.microsoft.com/en-us/download/dotnet/10.0 |
+| Microsoft Edge WebView2 Runtime | `Microsoft.EdgeWebView2Runtime` | https://go.microsoft.com/fwlink/p/?LinkId=2124703 |
+| FFmpeg Essentials *(optional, media tools)* | `Gyan.FFmpeg.Essentials` | https://www.gyan.dev/ffmpeg/builds/ |
+| ZANGETSU Repository (`zorin-fix`) | — | https://github.com/dhruvvekariya410/ZANGETSU.git |
+| Silero VAD ONNX | — | https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx |
+| GTCRN Denoiser ONNX | — | https://github.com/k2-fsa/sherpa-onnx/releases/download/speech-enhancement-models/gtcrn_simple.onnx |
+| Sherpa-ONNX Wake-Word (`"Zangetsu"`) | — | https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2 |
+
+To update or relaunch later on Windows:
+- Double-click the **ZANGETSU** Desktop / Start Menu shortcut, or run `zangetsu` in PowerShell/CMD.
+- To update, re-run the same one-command block above (your `data/` folder is preserved).
 
 ## Global Hotkeys (Linux X11)
 
